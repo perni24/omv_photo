@@ -49,6 +49,7 @@ Priorità, in ordine:
 ### Tecnologia
 
 - **Backend**: Go, con `tusd` usato come libreria per il protocollo tus. Un solo binario che serve anche la pagina web.
+- **Modulo Go**: nome `omv_photo`, versione di Go fissata in `go.mod` (attualmente `go 1.27.4`). Sul PC di sviluppo Go è installato da apt (Debian, 1.24) con `GOTOOLCHAIN=auto`: la versione indicata in `go.mod` viene scaricata e usata in automatico. Per cambiarla: `go get go@X.Y.Z`.
 - **Frontend**: HTML, CSS e JavaScript vanilla, senza framework, con `tus-js-client`.
 - **Distribuzione**: container Docker sul NAS OMV.
 
@@ -73,9 +74,24 @@ omv_photo/
 - I file si creano solo quando un passo dello sviluppo li richiede.
 - Si passa a una struttura con sottocartelle (un package per cartella) solo quando ci sarà un motivo concreto, e dopo averlo deciso con l'utente.
 
+### Caricamento
+
+- Rotte tus: **`/files/`** (accettata anche `/files` senza barra finale).
+- Archiviazione con `filestore` di tusd; lucchetti con **`memorylocker`** (l'app è un solo processo).
+- Dimensione massima di un file: **nessun limite per ora**. Il valore definitivo si decide insieme agli altri parametri configurabili.
+- Caricamenti in corso, **durante lo sviluppo**: cartella `data/` nel progetto, esclusa da git. La posizione sul NAS è ancora in sospeso.
+
+### Convenzioni
+
+- **Commenti** in italiano.
+- **Nomi** di variabili, funzioni e tipi in inglese.
+- **Interfaccia** (testi della pagina web) in italiano.
+- **Formattazione**: `gofmt`. **Controlli**: `go vet`. Il codice deve passare entrambi.
+
 ### Rete
 
 - L'app funziona in **HTTP**, raggiungibile dalla LAN e da Tailscale (già installato sul NAS).
+- Il server ascolta sulla porta **8080** (dentro il container). Se renderla configurabile resta da decidere con gli altri parametri.
 - HTTPS non serve ora. In futuro si può aggiungere con `tailscale serve`.
 - **Conseguenza**: in HTTP il browser non concede il Wake Lock. Se lo schermo si blocca durante un caricamento, il caricamento si ferma e riparte quando la pagina torna in primo piano.
 - **Conseguenza**: l'app non ha login, quindi la sua porta **non deve mai essere raggiungibile da Internet** (niente inoltro di porte sul router).
@@ -99,7 +115,7 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 
 - [ ] Struttura dentro la cartella dell'utente: cartella unica, sottocartelle per giorno di caricamento, altro.
 - [ ] Come si collega un utente alla sua cartella: sottocartelle di un'unica cartella condivisa OMV oppure una cartella condivisa separata per utente.
-- [ ] Dove stanno i caricamenti in corso (la posizione deve permettere uno spostamento finale sicuro).
+- [ ] Dove stanno i caricamenti in corso sul NAS (la posizione deve permettere uno spostamento finale sicuro).
 
 ### Utenti
 
@@ -129,5 +145,4 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 
 ### Convenzioni e test
 
-- [ ] Lingua di codice, commenti e interfaccia; formattazione e controlli del codice.
 - [ ] Test automatici da scrivere e prove manuali da fare prima di un rilascio.
