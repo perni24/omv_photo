@@ -1,0 +1,133 @@
+# AGENTS.md — omv_photo
+
+Istruzioni per gli agenti (e le persone) che lavorano su questo progetto.
+
+Il file distingue tra **decisioni prese** (da rispettare) e **punti in sospeso** (da non decidere da soli). Vedi la sezione [Punti in sospeso](#punti-in-sospeso).
+
+## Modo di lavorare
+
+Oltre a creare l'app, l'obiettivo è **imparare**: chi sviluppa con l'utente deve aiutarlo a capire il codice, non solo consegnarlo.
+
+1. **Piccoli passi.** Ogni passo è una modifica piccola e autocontenuta: pochi file, un concetto alla volta. Non si accorpano più passi e non si anticipano quelli successivi.
+2. **Spiegare.** Per ogni passo si spiega cosa fa il codice, perché è scritto così e quali concetti usa (Go, web, Docker).
+3. **Fermarsi.** Dopo ogni passo ci si ferma e l'utente controlla il codice. **Non si passa al passo successivo finché l'utente non dice esplicitamente che il codice gli è chiaro.** Se qualcosa non è chiaro, lo si spiega meglio o lo si semplifica prima di aggiungere altro.
+4. **Nessuna scelta non concordata.** Se un passo richiede una decisione tecnica non presente tra le [decisioni prese](#decisioni-prese), la si propone all'utente con le opzioni e si aspetta la sua risposta. I punti già noti sono elencati in [Punti in sospeso](#punti-in-sospeso).
+
+## Obiettivo
+
+Web app minimale, in Docker su un NAS OpenMediaVault, per **caricare foto e video da un dispositivo (telefono o PC) al NAS**.
+
+Priorità, in ordine:
+
+1. **Solidità**: nessun file perso, corrotto o caricato a metà nella cartella finale.
+2. **Semplicità**: app molto semplice, senza funzioni in più.
+3. **NAS leggero**: l'hardware del NAS è limitato. Il lavoro di calcolo, quando serve, lo fa il dispositivo che apre l'app.
+
+## Decisioni prese
+
+### Funzioni incluse
+
+- **Scelta dell'utente senza login**. L'utente scelto determina la cartella di destinazione.
+- Scelta di più file (foto e video) dalla pagina web.
+- Caricamento a pezzi con **ripresa** dopo un'interruzione (connessione persa, schermo bloccato), tramite il protocollo **tus**.
+- Avanzamento visibile per ogni file.
+- Scrittura su disco man mano che i dati arrivano, senza tenere il file intero in memoria sul NAS.
+- Un file compare nella cartella finale **solo a caricamento completato**. Prima di allora resta in una cartella temporanea.
+- **Nessuna sovrascrittura**: se il nome esiste già, il nuovo file diventa `nome (1).ext`, `nome (2).ext`, ...
+- Pulizia automatica dei caricamenti incompleti abbandonati.
+
+### Funzioni escluse (da non aggiungere senza richiesta esplicita)
+
+- Login, password e permessi per utente.
+- Database (SQLite o altro).
+- Galleria, anteprime, miniature.
+- Rilevamento dei doppioni.
+- Lettura EXIF e organizzazione per data di scatto.
+- Elaborazione di immagini o video sul server (ricodifica, ridimensionamento).
+- Backup automatico o sincronizzazione in background.
+
+### Tecnologia
+
+- **Backend**: Go, con `tusd` usato come libreria per il protocollo tus. Un solo binario che serve anche la pagina web.
+- **Frontend**: HTML, CSS e JavaScript vanilla, senza framework, con `tus-js-client`.
+- **Distribuzione**: container Docker sul NAS OMV.
+
+### Struttura del progetto
+
+Struttura **piatta**: un solo package Go (`main`) nella radice e la pagina web in `static/`, accanto a `main.go`, così `go:embed` la può includere direttamente.
+
+```
+omv_photo/
+├── AGENTS.md
+├── go.mod
+├── main.go          ← avvio del server
+├── upload.go        ← logica dei caricamenti (quando arriverà)
+├── static/          ← pagina web
+│   ├── index.html
+│   ├── app.js
+│   └── style.css
+├── Dockerfile
+└── docker-compose.yml
+```
+
+- I file si creano solo quando un passo dello sviluppo li richiede.
+- Si passa a una struttura con sottocartelle (un package per cartella) solo quando ci sarà un motivo concreto, e dopo averlo deciso con l'utente.
+
+### Rete
+
+- L'app funziona in **HTTP**, raggiungibile dalla LAN e da Tailscale (già installato sul NAS).
+- HTTPS non serve ora. In futuro si può aggiungere con `tailscale serve`.
+- **Conseguenza**: in HTTP il browser non concede il Wake Lock. Se lo schermo si blocca durante un caricamento, il caricamento si ferma e riparte quando la pagina torna in primo piano.
+- **Conseguenza**: l'app non ha login, quindi la sua porta **non deve mai essere raggiungibile da Internet** (niente inoltro di porte sul router).
+
+### Requisiti di solidità
+
+- I dati inviati dal client (nomi dei file, utente scelto) **non sono fidati**: nessun file può finire fuori dalla cartella prevista per l'utente, qualunque cosa invii il client.
+- Un utente non presente tra quelli configurati non può caricare.
+- Un caricamento interrotto deve poter riprendere anche dopo un riavvio del container.
+
+## Punti in sospeso
+
+Questi punti **non sono decisi**. Quando lo sviluppo arriva a uno di essi:
+
+1. ci si ferma e si chiede all'utente, proponendo le opzioni con i loro pro e contro;
+2. dopo la decisione, il punto si sposta da qui alla sezione **Decisioni prese**.
+
+Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se sembrano ovvi.
+
+### Organizzazione dei file
+
+- [ ] Struttura dentro la cartella dell'utente: cartella unica, sottocartelle per giorno di caricamento, altro.
+- [ ] Come si collega un utente alla sua cartella: sottocartelle di un'unica cartella condivisa OMV oppure una cartella condivisa separata per utente.
+- [ ] Dove stanno i caricamenti in corso (la posizione deve permettere uno spostamento finale sicuro).
+
+### Utenti
+
+- [ ] Come si configura l'elenco degli utenti e quali nomi sono ammessi.
+- [ ] Come la pagina ottiene l'elenco degli utenti.
+- [ ] Se il dispositivo ricorda l'ultimo utente scelto.
+
+### Configurazione e Docker
+
+- [ ] Parametri configurabili, con nomi e valori predefiniti (porta, dimensione massima dei file, ...).
+- [ ] Dopo quanto tempo un caricamento incompleto è considerato abbandonato, e ogni quanto si fa la pulizia.
+- [ ] CPU del NAS e architetture per cui compilare l'immagine.
+- [ ] Immagine di base del container.
+- [ ] Utente, gruppo e permessi dei file creati, perché restino accessibili dalle condivisioni OMV.
+
+### Caricamento
+
+- [ ] Dimensione dei pezzi, numero di file caricati in contemporanea, politica dei tentativi ripetuti.
+- [ ] Come includere `tus-js-client` nella pagina (copia locale o altro).
+- [ ] Come garantire nomi univoci quando più caricamenti finiscono nello stesso momento.
+- [ ] Comportamento su iOS: verificare se il selettore dei file converte HEIC/HEVC in JPEG/H.264 e decidere se conservare gli originali.
+
+### Struttura e funzionamento del server
+
+- [ ] Rotte HTTP oltre a quelle del protocollo tus.
+- [ ] Chiusura ordinata, controllo di salute del container, log.
+
+### Convenzioni e test
+
+- [ ] Lingua di codice, commenti e interfaccia; formattazione e controlli del codice.
+- [ ] Test automatici da scrivere e prove manuali da fare prima di un rilascio.
