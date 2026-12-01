@@ -7,5 +7,16 @@
 </head>
 <body>
   <h1>Carica foto e video</h1>
+
+  <!-- Selettore dei file: "multiple" permette di sceglierne più di uno,
+       "accept" propone solo immagini e video. -->
+  <input type="file" id="file-input" multiple accept="image/*,video/*">
+
+  <!-- Elenco dei file scelti: parte vuoto, lo riempie app.js. -->
+  <ul id="file-list"></ul>
+
+  <!-- "defer": lo script parte dopo che il browser ha letto tutta la pagina,
+       così trova già gli elementi file-input e file-list. -->
+  <script src="app.js" defer></script>
 </body>
 </html>

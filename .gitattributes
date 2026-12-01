@@ -1,0 +1,4 @@
+# Fine riga LF (stile Linux) per tutti i file di testo, su ogni sistema.
+# Evita che Git per Windows li converta in CRLF: gofmt vuole LF,
+# e il codice resta identico tra Windows e Debian.
+* text=auto eol=lf

@@ -80,6 +80,7 @@ omv_photo/
 - Archiviazione con `filestore` di tusd; lucchetti con **`memorylocker`** (l'app è un solo processo).
 - Dimensione massima di un file: **nessun limite per ora**. Il valore definitivo si decide insieme agli altri parametri configurabili.
 - Caricamenti in corso, **durante lo sviluppo**: cartella `data/` nel progetto, esclusa da git. La posizione sul NAS è ancora in sospeso.
+- **Solo immagini e video**: il selettore della pagina usa `accept="image/*,video/*"`. È solo un filtro del browser, non un controllo: il controllo lato server è un punto in sospeso.
 
 ### Convenzioni
 
@@ -87,6 +88,7 @@ omv_photo/
 - **Nomi** di variabili, funzioni e tipi in inglese.
 - **Interfaccia** (testi della pagina web) in italiano.
 - **Formattazione**: `gofmt`. **Controlli**: `go vet`. Il codice deve passare entrambi.
+- **Fine riga**: LF su tutti i sistemi, imposto da `.gitattributes` (`* text=auto eol=lf`). Serve perché Git per Windows, con `core.autocrlf=true`, convertirebbe i file in CRLF, e `gofmt` li segnalerebbe come non formattati.
 
 ### Rete
 
@@ -136,7 +138,8 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 - [ ] Dimensione dei pezzi, numero di file caricati in contemporanea, politica dei tentativi ripetuti.
 - [ ] Come includere `tus-js-client` nella pagina (copia locale o altro).
 - [ ] Come garantire nomi univoci quando più caricamenti finiscono nello stesso momento.
-- [ ] Comportamento su iOS: verificare se il selettore dei file converte HEIC/HEVC in JPEG/H.264 e decidere se conservare gli originali.
+- [ ] Comportamento su iOS: verificare se il selettore dei file, con `accept="image/*,video/*"`, converte HEIC/HEVC in JPEG/H.264 e decidere se conservare gli originali.
+- [ ] Controllo lato server del tipo di file (rifiutare ciò che non è immagine o video): se farlo e come (tipo dichiarato dal client, estensione, primi byte del file).
 
 ### Struttura e funzionamento del server
 
