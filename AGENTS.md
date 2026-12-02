@@ -51,6 +51,7 @@ Priorità, in ordine:
 - **Backend**: Go, con `tusd` usato come libreria per il protocollo tus. Un solo binario che serve anche la pagina web.
 - **Modulo Go**: nome `omv_photo`, versione di Go fissata in `go.mod` (attualmente `go 1.27.4`). Sul PC di sviluppo Go è installato da apt (Debian, 1.24) con `GOTOOLCHAIN=auto`: la versione indicata in `go.mod` viene scaricata e usata in automatico. Per cambiarla: `go get go@X.Y.Z`.
 - **Frontend**: HTML, CSS e JavaScript vanilla, senza framework, con `tus-js-client`.
+- **`tus-js-client`**: **copia locale** della versione **4.3.1** (ultima stabile, 16/01/2025) in `static/vendor/tus-4.3.1.min.js`, inclusa nel binario con il resto della pagina. È il file `dist/tus.min.js` del pacchetto npm ufficiale, con l'impronta `sha512` dell'archivio verificata rispetto a quella pubblicata da npm. Licenza MIT. Si aggiorna solo su decisione dell'utente, sostituendo il file e cambiando il nome con la nuova versione.
 - **Distribuzione**: container Docker sul NAS OMV.
 
 ### Struttura del progetto
@@ -66,11 +67,14 @@ omv_photo/
 ├── static/          ← pagina web
 │   ├── index.html
 │   ├── app.js
-│   └── style.css
+│   ├── style.css
+│   └── vendor/      ← librerie di terzi (copie locali)
+│       └── tus-4.3.1.min.js
 ├── Dockerfile
 └── docker-compose.yml
 ```
 
+- Il codice di terzi (librerie JavaScript copiate nel progetto) sta in `static/vendor/`, separato dal codice del progetto.
 - I file si creano solo quando un passo dello sviluppo li richiede.
 - Si passa a una struttura con sottocartelle (un package per cartella) solo quando ci sarà un motivo concreto, e dopo averlo deciso con l'utente.
 
@@ -80,6 +84,8 @@ omv_photo/
 - Archiviazione con `filestore` di tusd; lucchetti con **`memorylocker`** (l'app è un solo processo).
 - Dimensione massima di un file: **nessun limite per ora**. Il valore definitivo si decide insieme agli altri parametri configurabili.
 - Caricamenti in corso, **durante lo sviluppo**: cartella `data/` nel progetto, esclusa da git. La posizione sul NAS è ancora in sospeso.
+- **Avvio dell'invio**: con un pulsante **"Carica"**, dopo aver scelto i file. La scelta da sola non avvia nulla.
+- **Metadati tus** inviati con ogni caricamento: **`filename`** (nome originale del file) e **`filetype`** (tipo MIME). Servono al server per lo spostamento nella cartella finale.
 - **Solo immagini e video**: il selettore della pagina usa `accept="image/*,video/*"`. È solo un filtro del browser, non un controllo: il controllo lato server è un punto in sospeso.
 
 ### Convenzioni
@@ -136,10 +142,13 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 ### Caricamento
 
 - [ ] Dimensione dei pezzi, numero di file caricati in contemporanea, politica dei tentativi ripetuti.
-- [ ] Come includere `tus-js-client` nella pagina (copia locale o altro).
 - [ ] Come garantire nomi univoci quando più caricamenti finiscono nello stesso momento.
 - [ ] Comportamento su iOS: verificare se il selettore dei file, con `accept="image/*,video/*"`, converte HEIC/HEVC in JPEG/H.264 e decidere se conservare gli originali.
 - [ ] Controllo lato server del tipo di file (rifiutare ciò che non è immagine o video): se farlo e come (tipo dichiarato dal client, estensione, primi byte del file).
+
+### Interfaccia
+
+- [ ] Mockup della pagina. La visualizzazione dell'avanzamento per file (percentuale, barra, stato finale) si progetta **dopo il mockup**.
 
 ### Struttura e funzionamento del server
 
@@ -149,3 +158,7 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 ### Convenzioni e test
 
 - [ ] Test automatici da scrivere e prove manuali da fare prima di un rilascio.
+
+### Licenze (da trattare a progetto finito)
+
+- [ ] Avvisi di licenza delle librerie di terzi: ad esempio `tus-js-client` (MIT) è copiato in `static/vendor/` senza il suo avviso di copyright. Decidere come includerli e quale licenza dare al progetto.
