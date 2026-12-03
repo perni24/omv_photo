@@ -63,7 +63,8 @@ omv_photo/
 ├── AGENTS.md
 ├── go.mod
 ├── main.go          ← avvio del server
-├── upload.go        ← logica dei caricamenti (quando arriverà)
+├── upload.go        ← logica dei caricamenti
+├── filename.go      ← pulizia dei nomi dei file ricevuti dal client
 ├── static/          ← pagina web
 │   ├── index.html
 │   ├── app.js
@@ -86,7 +87,20 @@ omv_photo/
 - Caricamenti in corso, **durante lo sviluppo**: cartella `data/` nel progetto, esclusa da git. La posizione sul NAS è ancora in sospeso.
 - **Avvio dell'invio**: con un pulsante **"Carica"**, dopo aver scelto i file. La scelta da sola non avvia nulla.
 - **Metadati tus** inviati con ogni caricamento: **`filename`** (nome originale del file) e **`filetype`** (tipo MIME). Servono al server per lo spostamento nella cartella finale.
+- **Fine del caricamento**: il server se ne accorge con **`PreFinishResponseCallback`** di tusd, chiamata **prima** di rispondere al browser. Così, se l'operazione finale (lo spostamento nella cartella finale) fallisce, il browser riceve un errore invece di un falso "completato".
 - **Solo immagini e video**: il selettore della pagina usa `accept="image/*,video/*"`. È solo un filtro del browser, non un controllo: il controllo lato server è un punto in sospeso.
+
+### Pulizia dei nomi dei file
+
+Il nome ricevuto nel metadato `filename` non è fidato. Prima di usarlo su disco lo ripulisce la funzione `sanitizeFilename` in `filename.go`, con queste regole:
+
+- **Caratteri ammessi** (approccio "solo caratteri semplici"): lettere `a-z` `A-Z` senza accenti, cifre `0-9`, `-`, `_`, `.`. Ogni altro carattere (spazi, accenti, emoji, `< > : " | ? *`, ...) diventa `_`.
+- **Percorsi**: si tiene solo l'ultima parte dopo `/` e dopo `\`.
+- **Caratteri di controllo** (invisibili, "a capo", byte zero): tolti.
+- **Spazi e punti** all'inizio e alla fine: tolti (un punto iniziale renderebbe il file nascosto su Linux).
+- **Nomi riservati di Windows** (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, con qualsiasi estensione): si aggiunge `_` davanti.
+- **Lunghezza**: al massimo **200 byte**, conservando l'estensione (Linux ammette 255 byte; il margine serve per il ` (n)` dei nomi già esistenti).
+- **Nome vuoto** dopo la pulizia: si usa `senza_nome`.
 
 ### Convenzioni
 
@@ -143,6 +157,8 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 
 - [ ] Dimensione dei pezzi, numero di file caricati in contemporanea, politica dei tentativi ripetuti.
 - [ ] Come garantire nomi univoci quando più caricamenti finiscono nello stesso momento.
+- [ ] Cosa fare se lo spostamento nella cartella finale fallisce. Attenzione: dopo l'errore `tus-js-client` riprova, chiede al server a che punto è il caricamento (`HEAD`), lo trova completo e segnala "completato" senza che il file sia stato spostato.
+- [ ] Maiuscole e minuscole: Linux distingue `Foto.jpg` da `foto.jpg`, Windows e macOS no. Decidere se, nel controllo dei nomi già esistenti, considerarli uguali (altrimenti dalle condivisioni OMV due file possono entrare in conflitto).
 - [ ] Comportamento su iOS: verificare se il selettore dei file, con `accept="image/*,video/*"`, converte HEIC/HEVC in JPEG/H.264 e decidere se conservare gli originali.
 - [ ] Controllo lato server del tipo di file (rifiutare ciò che non è immagine o video): se farlo e come (tipo dichiarato dal client, estensione, primi byte del file).
 
