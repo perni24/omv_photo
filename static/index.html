@@ -8,6 +8,15 @@
 <body>
   <h1>Carica foto e video</h1>
 
+  <!-- Scelta dell'utente. Parte con la sola opzione "— scegli —" (valore
+       vuoto = nessun utente scelto); gli utenti li aggiunge app.js con
+       l'elenco ricevuto dal server.
+       "for" collega l'etichetta al menu: toccando "Utente" si apre il menu. -->
+  <label for="user-select">Utente:</label>
+  <select id="user-select">
+    <option value="">— scegli —</option>
+  </select>
+
   <!-- Selettore dei file: "multiple" permette di sceglierne più di uno,
        "accept" propone solo immagini e video. -->
   <input type="file" id="file-input" multiple accept="image/*,video/*">
@@ -20,7 +29,7 @@
   <button type="button" id="upload-button">Carica</button>
 
   <!-- "defer": gli script partono dopo che il browser ha letto tutta la pagina,
-       così trovano già gli elementi file-input e file-list.
+       così trovano già gli elementi della pagina (user-select, file-input, ...).
        Gli script con "defer" vengono eseguiti nell'ordine in cui sono scritti:
        prima la libreria tus (che crea l'oggetto globale "tus"), poi app.js. -->
   <script src="vendor/tus-4.3.1.min.js" defer></script>

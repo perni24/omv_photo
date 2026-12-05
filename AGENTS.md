@@ -65,6 +65,7 @@ omv_photo/
 ├── main.go          ← avvio del server
 ├── upload.go        ← logica dei caricamenti
 ├── filename.go      ← pulizia dei nomi dei file ricevuti dal client
+├── users.go         ← elenco e controllo degli utenti
 ├── static/          ← pagina web
 │   ├── index.html
 │   ├── app.js
@@ -113,6 +114,19 @@ Il nome ricevuto nel metadato `filename` non è fidato. Prima di usarlo su disco
 - **Nomi riservati di Windows** (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, con qualsiasi estensione): si aggiunge `_` davanti. Il controllo si fa **dopo** il taglio della lunghezza, perché il taglio può creare un nome riservato; per questo il nome finale può arrivare a 201 byte.
 - **Nome vuoto** dopo la pulizia: si usa `senza_nome`.
 
+### Utenti
+
+- **Elenco degli utenti** (prima versione): nella **variabile d'ambiente `OMV_PHOTO_USERS`**, impostata nel comando di avvio durante lo sviluppo (`OMV_PHOTO_USERS=luca,anna go run .`) e nel `docker-compose.yml` sul NAS. Per cambiarlo basta riavviare il programma, senza ricompilare.
+- **Formato**: nomi separati da virgola; gli spazi intorno ai nomi e le voci vuote (per esempio una virgola finale) si ignorano. Elenco vuoto, nomi ripetuti o non validi **fermano l'avvio** con un messaggio chiaro.
+- **Nomi ammessi** (diventano nomi di cartelle): solo lettere minuscole `a-z`, cifre `0-9`, `-` e `_`, da 1 a 32 caratteri. Sono compatibili con i nomi utente Linux, quindi con un futuro passaggio agli utenti di OMV.
+- **Come il browser comunica l'utente**: metadato tus **`user`**, accanto a `filename` e `filetype`.
+- **Controllo dell'utente**: alla **creazione** del caricamento con `PreUploadCreateCallback` di tusd (un utente non valido viene rifiutato prima che arrivi un solo byte, con **`403 Forbidden`** e codice `ERR_INVALID_USER`; è un `4xx`, quindi `tus-js-client` non riprova), e di nuovo **alla fine**, prima dello spostamento (rete di sicurezza se nel frattempo l'utente è stato tolto dall'elenco: risposta `422` del punto "Errore onesto", file lasciato nella cartella temporanea). Lo stesso controllo vale per il recupero all'avvio.
+- **Come la pagina ottiene l'elenco**: rotta **`GET /api/users`**, che risponde in JSON con i nomi nell'ordine della configurazione (per esempio `["luca","anna"]`). Il prefisso `/api/` separa le rotte "dati" dai file della pagina.
+- **Scelta nella pagina**: menu a tendina (`<select>`). All'apertura **nessun utente è scelto** ("— scegli —"), e "Carica" non parte finché non se ne sceglie uno, per non caricare per sbaglio nella cartella di un altro. L'aspetto definitivo si decide con il mockup.
+- **Ultimo utente scelto**: il dispositivo lo ricorda in **`localStorage`** del browser. Se `localStorage` non è disponibile (per esempio in navigazione privata) si riparte da "— scegli —", senza errori.
+- **Cartella dell'utente, durante lo sviluppo**: `data/final/<utente>/`, creata all'avvio per ogni utente, senza sottocartelle. Il collegamento definitivo sul NAS resta in sospeso.
+- Possibile evoluzione, da decidere più avanti: leggere gli utenti da OMV, montando nel container in sola lettura `/etc/passwd` e `/etc/group` del NAS e tenendo i membri di un gruppo dedicato (per esempio `foto`). Da evitare l'API di OMV, che richiederebbe la password di amministratore nel container.
+
 ### Convenzioni
 
 - **Commenti** in italiano.
@@ -150,12 +164,6 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 - [ ] Come si collega un utente alla sua cartella: sottocartelle di un'unica cartella condivisa OMV oppure una cartella condivisa separata per utente.
 - [ ] Dove stanno i caricamenti in corso sul NAS (la posizione deve permettere uno spostamento finale sicuro).
 
-### Utenti
-
-- [ ] Come si configura l'elenco degli utenti e quali nomi sono ammessi.
-- [ ] Come la pagina ottiene l'elenco degli utenti.
-- [ ] Se il dispositivo ricorda l'ultimo utente scelto.
-
 ### Configurazione e Docker
 
 - [ ] Parametri configurabili, con nomi e valori predefiniti (porta, dimensione massima dei file, ...).
@@ -178,7 +186,7 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 
 ### Struttura e funzionamento del server
 
-- [ ] Rotte HTTP oltre a quelle del protocollo tus.
+- [ ] Rotte HTTP oltre a quelle del protocollo tus e a `GET /api/users` (già decisa).
 - [ ] Chiusura ordinata, controllo di salute del container, log.
 
 ### Convenzioni e test

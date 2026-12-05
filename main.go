@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"strings"
 )
 
 // addr è l'indirizzo su cui il server ascolta.
@@ -37,7 +38,15 @@ func main() {
 		log.Fatal(err)
 	}
 
-	uploads, err := newUploadHandler(uploadDir, finalDir, "/files/")
+	// Elenco degli utenti dalla variabile d'ambiente (vedi users.go).
+	// Se manca o non è valido, il programma si ferma qui.
+	users, err := loadUsers()
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("utenti configurati: %s", strings.Join(users, ", "))
+
+	uploads, err := newUploadHandler(uploadDir, finalDir, users, "/files/")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -49,6 +58,13 @@ func main() {
 	// FileServerFS risponde con i file della pagina web.
 	// Su "/" restituisce index.html; i file inesistenti danno 404.
 	mux.Handle("/", http.FileServerFS(pageFiles))
+
+	// Elenco degli utenti per la pagina, in JSON.
+	// "GET " davanti al percorso limita la rotta alle richieste GET
+	// (e HEAD). Una richiesta con un altro metodo (per esempio POST)
+	// finisce alla rotta "/" dei file della pagina, che accetta ogni
+	// metodo, e riceve 404 perché non esiste un file "api/users".
+	mux.Handle("GET /api/users", newUsersHandler(users))
 
 	// Le richieste tus vanno all'handler dei caricamenti.
 	// StripPrefix toglie "/files/" dal percorso: tusd vede solo

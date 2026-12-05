@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tus/tusd/v2/pkg/filestore"
@@ -19,28 +20,37 @@ import (
 
 // newUploadHandler crea l'handler che riceve i caricamenti tus
 // e li scrive nella cartella dir man mano che i dati arrivano.
-// A caricamento completato il file viene spostato in finalDir.
+// A caricamento completato il file viene spostato nella cartella
+// dell'utente, finalDir/<utente>. users è l'elenco degli utenti ammessi,
+// già controllato da loadUsers.
 // basePath è l'indirizzo a cui l'handler è montato (per esempio "/files/"):
 // tusd lo usa per costruire l'indirizzo di ogni caricamento.
-func newUploadHandler(dir, finalDir, basePath string) (*tusd.Handler, error) {
+func newUploadHandler(dir, finalDir string, users []string, basePath string) (*tusd.Handler, error) {
 	// Le cartelle devono esistere già: tusd scrive in dir,
-	// onUploadFinished sposta i file in finalDir.
+	// onUploadFinished sposta i file nelle cartelle degli utenti.
 	// MkdirAll le crea se mancano, e non fa nulla se ci sono già.
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(finalDir, 0o755); err != nil {
-		return nil, err
-	}
 
-	// Prova generale dello spostamento, prima di accettare caricamenti.
-	// %w "impacchetta" l'errore originale dentro il messaggio nuovo:
-	// nel log si leggono sia la spiegazione sia la causa precisa.
-	if err := checkLink(dir, finalDir); err != nil {
-		return nil, fmt.Errorf("impossibile spostare i file da %q a %q "+
-			"(le due cartelle devono stare sullo stesso disco, il disco deve "+
-			"supportare gli hard link e servono i permessi di scrittura): %w",
-			dir, finalDir, err)
+	for _, user := range users {
+		userDir := filepath.Join(finalDir, user)
+		if err := os.MkdirAll(userDir, 0o755); err != nil {
+			return nil, err
+		}
+
+		// Prova generale dello spostamento verso la cartella di ogni utente,
+		// prima di accettare caricamenti. Una prova per utente: se un giorno
+		// le cartelle degli utenti stessero su dischi diversi, il problema
+		// emergerebbe qui.
+		// %w "impacchetta" l'errore originale dentro il messaggio nuovo:
+		// nel log si leggono sia la spiegazione sia la causa precisa.
+		if err := checkLink(dir, userDir); err != nil {
+			return nil, fmt.Errorf("impossibile spostare i file da %q a %q "+
+				"(le due cartelle devono stare sullo stesso disco, il disco deve "+
+				"supportare gli hard link e servono i permessi di scrittura): %w",
+				dir, userDir, err)
+		}
 	}
 
 	// Il filestore scrive su disco: per ogni caricamento un file
@@ -49,7 +59,7 @@ func newUploadHandler(dir, finalDir, basePath string) (*tusd.Handler, error) {
 
 	// Recupero dei caricamenti completi ma non ancora spostati.
 	// Si fa qui, prima che il server accetti richieste.
-	if err := recoverUploads(store, dir, finalDir); err != nil {
+	if err := recoverUploads(store, dir, finalDir, users); err != nil {
 		return nil, err
 	}
 
@@ -72,15 +82,41 @@ func newUploadHandler(dir, finalDir, basePath string) (*tusd.Handler, error) {
 		// per unirli il NAS ricopierebbe tutti i dati, e ogni pezzo completato
 		// farebbe scattare onUploadFinished come se fosse un file intero.
 		DisableConcatenation: true,
+		// tusd chiama questa funzione alla creazione di ogni caricamento
+		// (richiesta POST), prima di creare qualsiasi file.
+		// Come per la callback sotto, una closure le passa anche users.
+		PreUploadCreateCallback: func(event tusd.HookEvent) (tusd.HTTPResponse, tusd.FileInfoChanges, error) {
+			return checkUploadUser(event, users)
+		},
 		// tusd chiama questa funzione quando un caricamento è completo,
 		// prima di rispondere al browser. tusd le passa solo l'evento,
-		// ma onUploadFinished ha bisogno anche di finalDir: per questo
-		// si passa una funzione anonima che "ricorda" finalDir (closure)
-		// e chiama onUploadFinished con entrambi.
+		// ma onUploadFinished ha bisogno anche di finalDir e users: per questo
+		// si passa una funzione anonima che li "ricorda" (closure)
+		// e chiama onUploadFinished con tutti e tre.
 		PreFinishResponseCallback: func(event tusd.HookEvent) (tusd.HTTPResponse, error) {
-			return onUploadFinished(event, finalDir)
+			return onUploadFinished(event, finalDir, users)
 		},
 	})
+}
+
+// checkUploadUser viene chiamata da tusd alla creazione di un caricamento.
+// Se il metadato "user" non è uno degli utenti configurati, restituisce un
+// errore: tusd non crea il caricamento e il browser non invia nessun byte
+// del file.
+//
+// FileInfoChanges permetterebbe di modificare il caricamento prima di
+// crearlo: qui non serve, quindi resta vuota, come HTTPResponse.
+func checkUploadUser(event tusd.HookEvent, users []string) (tusd.HTTPResponse, tusd.FileInfoChanges, error) {
+	user := event.Upload.MetaData["user"]
+	if !slices.Contains(users, user) {
+		log.Printf("caricamento rifiutato: utente non valido %q (nome=%q)",
+			user, event.Upload.MetaData["filename"])
+		// 403 Forbidden: "non autorizzato a farlo". È un 4xx, quindi
+		// tus-js-client non riprova: un utente sbagliato resta sbagliato.
+		return tusd.HTTPResponse{}, tusd.FileInfoChanges{}, tusd.NewError("ERR_INVALID_USER",
+			"utente non valido", http.StatusForbidden)
+	}
+	return tusd.HTTPResponse{}, tusd.FileInfoChanges{}, nil
 }
 
 // onUploadFinished viene chiamata da tusd a caricamento completato:
@@ -89,10 +125,10 @@ func newUploadHandler(dir, finalDir, basePath string) (*tusd.Handler, error) {
 // Se restituisce un errore, tusd risponde al browser con un errore
 // invece che con "completato". HTTPResponse permette di aggiungere
 // qualcosa alla risposta: qui non serve, quindi resta vuota.
-func onUploadFinished(event tusd.HookEvent, finalDir string) (tusd.HTTPResponse, error) {
+func onUploadFinished(event tusd.HookEvent, finalDir string, users []string) (tusd.HTTPResponse, error) {
 	info := event.Upload
 
-	dst, err := finishUpload(info, finalDir)
+	dst, err := finishUpload(info, finalDir, users)
 	if err != nil {
 		// I dettagli (percorsi e causa) vanno solo nel log del server.
 		log.Printf("spostamento non riuscito: id=%s nome=%q errore=%v",
@@ -115,11 +151,20 @@ func onUploadFinished(event tusd.HookEvent, finalDir string) (tusd.HTTPResponse,
 }
 
 // finishUpload completa un caricamento ricevuto per intero: sposta il file
-// nella cartella finale con il nome ripulito e toglie il suo .info.
+// nella cartella dell'utente con il nome ripulito e toglie il suo .info.
 // Restituisce il percorso finale. La usano sia onUploadFinished
 // (caricamento appena finito) sia recoverUploads (recupero all'avvio).
-func finishUpload(info tusd.FileInfo, finalDir string) (string, error) {
-	// MetaData contiene i metadati inviati dal browser. Non sono fidati:
+func finishUpload(info tusd.FileInfo, finalDir string, users []string) (string, error) {
+	// MetaData contiene i metadati inviati dal browser. Non sono fidati.
+	// L'utente è già stato controllato alla creazione, ma si ricontrolla:
+	// nel frattempo potrebbe essere stato tolto dall'elenco. Solo un nome
+	// dell'elenco, controllato da loadUsers, può diventare un percorso.
+	user := info.MetaData["user"]
+	if !slices.Contains(users, user) {
+		return "", fmt.Errorf("utente non valido %q", user)
+	}
+	userDir := filepath.Join(finalDir, user)
+
 	// sanitizeFilename (in filename.go) ricava dal nome uno sicuro.
 	filename := sanitizeFilename(info.MetaData["filename"])
 
@@ -127,7 +172,7 @@ func finishUpload(info tusd.FileInfo, finalDir string) (string, error) {
 	// (per esempio "data/0a8743ea...").
 	src := info.Storage[filestore.StorageKeyPath]
 
-	dst, err := moveNoOverwrite(src, finalDir, filename)
+	dst, err := moveNoOverwrite(src, userDir, filename)
 	if err != nil {
 		return "", err
 	}
@@ -152,7 +197,7 @@ func finishUpload(info tusd.FileInfo, finalDir string) (string, error) {
 // è in corso, e il recupero non può spostare un file che la callback sta già
 // spostando. Un problema su un singolo caricamento va nel log e non ferma
 // l'avvio; solo l'impossibilità di leggere la cartella è un errore.
-func recoverUploads(store filestore.FileStore, dir, finalDir string) error {
+func recoverUploads(store filestore.FileStore, dir, finalDir string, users []string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -191,7 +236,7 @@ func recoverUploads(store filestore.FileStore, dir, finalDir string) error {
 			continue
 		}
 
-		dst, err := finishUpload(info, finalDir)
+		dst, err := finishUpload(info, finalDir, users)
 		if err != nil {
 			log.Printf("recupero non riuscito: id=%s nome=%q errore=%v",
 				id, info.MetaData["filename"], err)
