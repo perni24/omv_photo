@@ -64,13 +64,6 @@ func sanitizeFilename(name string) string {
 		return fallbackFilename
 	}
 
-	// Nomi riservati di Windows: conta la parte prima del primo punto,
-	// senza distinguere maiuscole e minuscole ("con.jpg" vale come "CON").
-	stem, _, _ := strings.Cut(name, ".")
-	if windowsReservedNames[strings.ToUpper(stem)] {
-		name = "_" + name
-	}
-
 	// Lunghezza: oltre il limite si accorcia la parte prima dell'estensione.
 	// Dopo la sostituzione restano solo caratteri semplici, che occupano
 	// un byte ciascuno: il taglio non può spezzare un carattere a metà.
@@ -83,6 +76,16 @@ func sanitizeFilename(name string) string {
 		name = name[:maxFilenameLength-len(ext)] + ext
 		// Senza estensione il taglio può finire con un punto: va tolto.
 		name = strings.TrimRight(name, ".")
+	}
+
+	// Nomi riservati di Windows: conta la parte prima del primo punto,
+	// senza distinguere maiuscole e minuscole ("con.jpg" vale come "CON").
+	// Il controllo va fatto dopo il taglio, perché il taglio può creare
+	// un nome riservato: "CONabc.<estensione lunga>" diventa "CON.<...>".
+	// Il "_" aggiunto può portare il nome a maxFilenameLength+1 byte.
+	stem, _, _ := strings.Cut(name, ".")
+	if windowsReservedNames[strings.ToUpper(stem)] {
+		name = "_" + name
 	}
 
 	return name

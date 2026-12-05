@@ -83,8 +83,19 @@ omv_photo/
 
 - Rotte tus: **`/files/`** (accettata anche `/files` senza barra finale).
 - Archiviazione con `filestore` di tusd; lucchetti con **`memorylocker`** (l'app è un solo processo).
+- **Concatenazione disattivata** (caricamenti parziali da riunire) con l'opzione `DisableConcatenation: true` di tusd, che rifiuta con un errore ogni richiesta con `Upload-Concat`. Non basta togliere il concater dal composer: in quel caso tusd ignora l'intestazione e tratta ogni pezzo come un file intero. Motivi: per riunire i pezzi il NAS ricopia tutti i dati (doppia scrittura e doppio spazio), e ogni pezzo completato farebbe scattare la callback di fine caricamento come un file intero. Il guadagno di velocità su LAN e Tailscale è piccolo.
 - Dimensione massima di un file: **nessun limite per ora**. Il valore definitivo si decide insieme agli altri parametri configurabili.
 - Caricamenti in corso, **durante lo sviluppo**: cartella `data/` nel progetto, esclusa da git. La posizione sul NAS è ancora in sospeso.
+- Cartella finale, **durante lo sviluppo** (finché non ci sono gli utenti): `data/final/`, sullo stesso disco di `data/` perché lo spostamento sia atomico.
+- **Spostamento nella cartella finale senza sovrascrivere**: con `os.Link` (crea il nome finale; fallisce se il nome esiste già, in modo atomico) e poi `os.Remove` (toglie il nome temporaneo). Se il nome è occupato si prova `nome (1).ext`, `nome (2).ext`, ... Funziona anche con più caricamenti che finiscono insieme e con file aggiunti da fuori. Non si usa `os.Rename`, che sovrascrive. Richiede che cartella temporanea e cartella finale stiano sullo stesso file system e che questo supporti gli hard link (ext4, btrfs, xfs: sì).
+- **Dopo lo spostamento riuscito** si tolgono dalla cartella temporanea sia il nome temporaneo del file sia il suo `<id>.info`: non servono più (dopo lo spostamento tusd risponde comunque `404`), e così nella cartella temporanea restano solo i caricamenti non ancora spostati.
+- **Errori di spostamento**: tre difese, ognuna un passo a sé.
+  1. **Controllo all'avvio**: prima di accettare richieste, il programma prova un `os.Link` da cartella temporanea a cartella finale con un file di prova; se fallisce si ferma con un messaggio chiaro (dischi diversi, hard link non supportati, permessi).
+  2. **Errore onesto**: se lo spostamento fallisce durante un caricamento, la callback restituisce `tusd.NewError("ERR_SAVE_FAILED", ..., 422)`, un errore `4xx` che `tus-js-client` non riprova. Si usa **`422 Unprocessable Content`** perché è il `4xx` più vicino al caso ("richiesta capita ma non portata a termine") e tusd non lo usa per altro. Il messaggio per il browser non contiene percorsi; i dettagli vanno solo nel log. Con un `5xx` il client riproverebbe, troverebbe il caricamento completo e direbbe "completato" per un file mai spostato.
+  3. **Recupero all'avvio**: prima di accettare richieste, il programma sposta i caricamenti completi rimasti nella cartella temporanea (crash tra l'ultimo byte e lo spostamento, oppure errori del punto 2 dopo averne sistemato la causa). Agisce solo se esistono sia il `.info` sia il file dei dati completo.
+  - Conseguenza per la pulizia automatica: **non deve mai cancellare un caricamento completo**, solo quelli incompleti.
+- **Se `os.Link` riesce ma `os.Remove` fallisce**: il file è già completo nella cartella finale, quindi il caricamento conta come **riuscito**. L'errore si scrive solo nel log; il nome rimasto nella cartella temporanea lo toglie la pulizia automatica. Restituire un errore sarebbe falso, e `tus-js-client`, riprovando, lo trasformerebbe comunque in "completato" (o, finiti i tentativi, lascerebbe l'utente con un errore e il rischio di ricaricare un doppione).
+- **Maiuscole e minuscole**: nel controllo dei nomi già esistenti `Foto.jpg` e `foto.jpg` sono **nomi diversi**, come su Linux.
 - **Avvio dell'invio**: con un pulsante **"Carica"**, dopo aver scelto i file. La scelta da sola non avvia nulla.
 - **Metadati tus** inviati con ogni caricamento: **`filename`** (nome originale del file) e **`filetype`** (tipo MIME). Servono al server per lo spostamento nella cartella finale.
 - **Fine del caricamento**: il server se ne accorge con **`PreFinishResponseCallback`** di tusd, chiamata **prima** di rispondere al browser. Così, se l'operazione finale (lo spostamento nella cartella finale) fallisce, il browser riceve un errore invece di un falso "completato".
@@ -98,8 +109,8 @@ Il nome ricevuto nel metadato `filename` non è fidato. Prima di usarlo su disco
 - **Percorsi**: si tiene solo l'ultima parte dopo `/` e dopo `\`.
 - **Caratteri di controllo** (invisibili, "a capo", byte zero): tolti.
 - **Spazi e punti** all'inizio e alla fine: tolti (un punto iniziale renderebbe il file nascosto su Linux).
-- **Nomi riservati di Windows** (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, con qualsiasi estensione): si aggiunge `_` davanti.
 - **Lunghezza**: al massimo **200 byte**, conservando l'estensione (Linux ammette 255 byte; il margine serve per il ` (n)` dei nomi già esistenti).
+- **Nomi riservati di Windows** (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, con qualsiasi estensione): si aggiunge `_` davanti. Il controllo si fa **dopo** il taglio della lunghezza, perché il taglio può creare un nome riservato; per questo il nome finale può arrivare a 201 byte.
 - **Nome vuoto** dopo la pulizia: si usa `senza_nome`.
 
 ### Convenzioni
@@ -156,9 +167,8 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 ### Caricamento
 
 - [ ] Dimensione dei pezzi, numero di file caricati in contemporanea, politica dei tentativi ripetuti.
-- [ ] Come garantire nomi univoci quando più caricamenti finiscono nello stesso momento.
-- [ ] Cosa fare se lo spostamento nella cartella finale fallisce. Attenzione: dopo l'errore `tus-js-client` riprova, chiede al server a che punto è il caricamento (`HEAD`), lo trova completo e segnala "completato" senza che il file sia stato spostato.
-- [ ] Maiuscole e minuscole: Linux distingue `Foto.jpg` da `foto.jpg`, Windows e macOS no. Decidere se, nel controllo dei nomi già esistenti, considerarli uguali (altrimenti dalle condivisioni OMV due file possono entrare in conflitto).
+- [ ] Risposta finale persa: se la connessione cade proprio mentre arriva la risposta all'ultimo pezzo, il file è già spostato ma il browser non lo sa. Riprova con `HEAD`, riceve `404` (il caricamento non esiste più nella cartella temporanea), crea un caricamento nuovo e rimanda tutto il file, che diventa un doppione `nome (1).ext`. Nessuna perdita, ma uno spreco. Risolverlo richiederebbe che il server ricordi gli `id` già spostati per rispondere "completo" invece di `404`. Decidere se e come gestirlo.
+- [ ] Scrittura sicura in caso di blackout: oggi i dati non vengono forzati sul disco (`fsync`) prima dello spostamento. Se il NAS si spegne di colpo subito dopo un caricamento, il file nella cartella finale potrebbe risultare incompleto o pieno di zeri. Decidere se fare `fsync` del file (ed eventualmente della cartella finale) prima di considerarlo completato, tenendo conto che rallenta un po'.
 - [ ] Comportamento su iOS: verificare se il selettore dei file, con `accept="image/*,video/*"`, converte HEIC/HEVC in JPEG/H.264 e decidere se conservare gli originali.
 - [ ] Controllo lato server del tipo di file (rifiutare ciò che non è immagine o video): se farlo e come (tipo dichiarato dal client, estensione, primi byte del file).
 

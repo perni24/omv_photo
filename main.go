@@ -17,6 +17,11 @@ const addr = ":8080"
 // la posizione sul NAS è ancora da decidere.
 const uploadDir = "data"
 
+// finalDir è la cartella in cui finiscono i file completati.
+// "data/final" vale per lo sviluppo, finché non ci sono gli utenti.
+// Deve stare sullo stesso disco di uploadDir (vedi moveNoOverwrite).
+const finalDir = "data/final"
+
 // staticFiles contiene la cartella static/, inclusa nel binario
 // al momento della compilazione grazie alla direttiva go:embed.
 //
@@ -32,7 +37,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	uploads, err := newUploadHandler(uploadDir, "/files/")
+	uploads, err := newUploadHandler(uploadDir, finalDir, "/files/")
 	if err != nil {
 		log.Fatal(err)
 	}
