@@ -1,0 +1,52 @@
+# Compose di omv_photo per il NAS OpenMediaVault.
+# Si incolla nel plugin compose di OMV (Services → Compose → Files).
+# Nella cartella del compose sul NAS devono esserci anche Dockerfile e
+# omv_photo, preparati da build.sh in dist/.
+
+services:
+  omv_photo:
+    # Nome dell'immagine costruita da noi, e come costruirla:
+    # "." = con il Dockerfile della stessa cartella del compose.
+    image: omv_photo:latest
+    build: .
+    # L'immagine è nostra: non va cercata su Internet.
+    pull_policy: never
+
+    container_name: omv_photo
+
+    # Riparte dopo un errore e dopo un riavvio del NAS,
+    # ma non se è stato fermato a mano.
+    restart: unless-stopped
+
+    # Utente e gruppo con cui gira il programma: luca-second (1003) e
+    # users (100). Non root: i file creati sono di luca-second, gruppo
+    # users, modificabili da tutti gli utenti OMV.
+    user: "1003:100"
+
+    # Porta del NAS : porta del container.
+    # L'app è su http://<indirizzo del NAS>:8080
+    ports:
+      - "8080:8080"
+
+    environment:
+      # Utenti che possono caricare, separati da virgola.
+      OMV_PHOTO_USERS: "luca"
+      # Cartella principale dentro il container: è il volume qui sotto.
+      OMV_PHOTO_DATA_DIR: "/data"
+      # Fuso orario degli orari scritti nei log.
+      TZ: "Europe/Rome"
+
+    volumes:
+      # Cartella del NAS : cartella nel container.
+      # Un solo volume: dentro ci sono sia le cartelle degli utenti sia
+      # .uploads, perché lo spostamento finale (os.Link) funziona solo
+      # dentro lo stesso volume.
+      - /srv/dev-disk-by-uuid-b878c17a-4619-42b9-b4b8-5c0bda215411/Dati/foto:/data
+
+    # Log di Docker: al massimo 3 file da 100 MB, poi il più vecchio
+    # si cancella. Senza, il file dei log crescerebbe per sempre.
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "3"

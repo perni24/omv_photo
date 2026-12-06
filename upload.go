@@ -52,7 +52,11 @@ func newUploadHandler(dir, dataDir string, users []string, basePath string) (*tu
 	// Le cartelle devono esistere già: tusd scrive in dir,
 	// onUploadFinished sposta i file nelle cartelle degli utenti.
 	// MkdirAll le crea se mancano, e non fa nulla se ci sono già.
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// 0o775 (rwxrwxr-x): proprietario e gruppo possono scrivere, gli altri
+	// solo leggere. Con il gruppo "users" di OMV, tutti gli utenti OMV
+	// possono gestire i file dalle condivisioni (vedi la umask in main.go).
+	// Sono gli stessi permessi che tusd usa per i suoi file (0o664).
+	if err := os.MkdirAll(dir, 0o775); err != nil {
 		return nil, err
 	}
 
@@ -60,7 +64,7 @@ func newUploadHandler(dir, dataDir string, users []string, basePath string) (*tu
 		// MkdirAll crea anche le cartelle intermedie: con dataDir/luca/media
 		// crea, se mancano, sia dataDir/luca sia dataDir/luca/media.
 		userDir := userMediaDir(dataDir, user)
-		if err := os.MkdirAll(userDir, 0o755); err != nil {
+		if err := os.MkdirAll(userDir, 0o775); err != nil {
 			return nil, err
 		}
 

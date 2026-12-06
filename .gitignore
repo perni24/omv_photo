@@ -1,2 +1,5 @@
 # Caricamenti fatti durante lo sviluppo
 /data/
+
+# Programma compilato per il NAS da build.sh
+/dist/

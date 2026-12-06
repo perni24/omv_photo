@@ -3,30 +3,67 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>omv_photo</title>
+  <title>Carica foto e video</title>
+  <!-- Foglio di stile della pagina: colori, dimensioni, impaginazione. -->
+  <link rel="stylesheet" href="style.css">
+  <!-- Tema chiaro/scuro: SENZA defer, così il tema scelto si applica
+       prima che la pagina venga disegnata (vedi theme.js). -->
+  <script src="theme.js"></script>
 </head>
 <body>
-  <h1>Carica foto e video</h1>
+  <!-- main contiene tutta la pagina: lo stile lo tiene in una colonna
+       centrata, larga quanto lo schermo sul telefono e limitata sul PC. -->
+  <main>
+    <!-- Intestazione: titolo a sinistra, pulsante del tema a destra.
+         Il testo del pulsante lo scrive theme.js; "◐ Auto" è quello
+         iniziale, visibile anche prima che lo script lo aggiorni. -->
+    <header class="page-header">
+      <h1>Carica foto e video</h1>
+      <button type="button" id="theme-button" class="theme-button">◐&#xFE0E; Auto</button>
+    </header>
 
-  <!-- Scelta dell'utente. Parte con la sola opzione "— scegli —" (valore
-       vuoto = nessun utente scelto); gli utenti li aggiunge app.js con
-       l'elenco ricevuto dal server.
-       "for" collega l'etichetta al menu: toccando "Utente" si apre il menu. -->
-  <label for="user-select">Utente:</label>
-  <select id="user-select">
-    <option value="">— scegli —</option>
-  </select>
+    <!-- Scelta dell'utente. Parte con la sola opzione "— scegli —" (valore
+         vuoto = nessun utente scelto); gli utenti li aggiunge app.js con
+         l'elenco ricevuto dal server.
+         "for" collega l'etichetta al menu: toccando "Utente" si apre il menu. -->
+    <label for="user-select" class="field-label">Utente</label>
+    <select id="user-select">
+      <option value="">— scegli —</option>
+    </select>
 
-  <!-- Selettore dei file: "multiple" permette di sceglierne più di uno,
-       "accept" propone solo immagini e video. -->
-  <input type="file" id="file-input" multiple accept="image/*,video/*">
+    <!-- Selettore dei file: "multiple" permette di sceglierne più di uno,
+         "accept" propone solo immagini e video.
+         Il selettore vero è nascosto alla vista (classe visually-hidden),
+         perché il suo aspetto cambia da browser a browser e non si può
+         modificare molto. Al suo posto si vede l'etichetta subito sotto,
+         con l'aspetto di un pulsante: toccarla apre il selettore, grazie a
+         "for". Il selettore resta raggiungibile con la tastiera (Tab). -->
+    <input type="file" id="file-input" class="visually-hidden"
+           multiple accept="image/*,video/*">
+    <label for="file-input" class="button button-secondary">Scegli foto e video</label>
 
-  <!-- Elenco dei file scelti: parte vuoto, lo riempie app.js. -->
-  <ul id="file-list"></ul>
+    <!-- Riepilogo dei file scelti ("3 file · 48,2 MB") ed elenco:
+         partono vuoti, li riempie app.js. -->
+    <p id="file-summary"></p>
+    <ul id="file-list"></ul>
 
-  <!-- Pulsante che avvia l'invio dei file scelti.
-       type="button": è un pulsante semplice, non invia nessun modulo. -->
-  <button type="button" id="upload-button">Carica</button>
+    <!-- Rimanda i file non caricati per un errore riprovabile. "hidden":
+         nascosto finché, alla fine di un invio, non ce ne sono. -->
+    <button type="button" id="retry-button" class="button button-secondary" hidden>Riprova</button>
+
+    <!-- Riga dei messaggi per chi usa la pagina (per esempio "Scegli un
+         utente"). role="status": i lettori di schermo per non vedenti
+         leggono il messaggio quando cambia. -->
+    <p id="message" role="status"></p>
+
+    <!-- Pulsante che avvia l'invio dei file scelti.
+         type="button": è un pulsante semplice, non invia nessun modulo. -->
+    <button type="button" id="upload-button" class="button">Carica</button>
+
+    <!-- Alla fine di un invio prende il posto di "Carica": ripulisce la
+         pagina per una nuova scelta. Nascosto finché un invio non finisce. -->
+    <button type="button" id="new-batch-button" class="button" hidden>Carica altri file</button>
+  </main>
 
   <!-- "defer": gli script partono dopo che il browser ha letto tutta la pagina,
        così trovano già gli elementi della pagina (user-select, file-input, ...).

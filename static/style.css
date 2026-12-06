@@ -1,0 +1,269 @@
+/* Stile della pagina di omv_photo.
+   Una sola colonna, adatta al telefono e al PC, con tema chiaro e scuro. */
+
+/* ---------- Colori ----------
+   I colori sono "variabili CSS" (proprietà che iniziano con --), definite
+   una volta qui e usate sotto con var(--nome). Per cambiare un colore
+   basta cambiarlo in un punto.
+
+   color-scheme: light dark dice al browser che la pagina sa mostrarsi sia
+   chiara sia scura, e lascia scegliere al sistema (impostazione chiaro/scuro
+   del telefono o del PC). light-dark(A, B) vale A con il tema chiaro e B con
+   quello scuro: così ogni colore ha le sue due versioni sulla stessa riga.
+   Anche menu e barre di scorrimento del browser seguono il tema. */
+:root {
+  color-scheme: light dark;
+
+  --bg: light-dark(#ffffff, #121417);           /* sfondo della pagina */
+  --text: light-dark(#1b1f24, #e6e8eb);         /* testo */
+  --muted: light-dark(#5f6b7a, #9aa4b1);        /* testo secondario */
+  --surface: light-dark(#f3f5f7, #1c2127);      /* sfondo di menu e pulsanti chiari */
+  --border: light-dark(#d5dbe1, #2e353d);       /* bordi e linee */
+  --accent: light-dark(#1f6feb, #4c9bff);       /* colore di accento */
+  --accent-text: light-dark(#ffffff, #0b1220);  /* testo sopra l'accento */
+  --error: light-dark(#c62828, #ff6b6b);        /* messaggi di avviso ed errore */
+  --success: light-dark(#2e7d32, #5fd38d);      /* file caricato */
+
+  /* system-ui: il carattere del sistema (quello del telefono o del PC). */
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+/* Le dimensioni (width) includono bordi e spazi interni: un elemento largo
+   100% non sborda dal contenitore. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* L'attributo hidden nasconde un elemento. Va ribadito qui perché una
+   regola come "display: block" (per esempio quella dei pulsanti) vincerebbe
+   su hidden e mostrerebbe l'elemento. !important: vince su tutto. */
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ---------- Impaginazione ----------
+   Una colonna larga al massimo 36rem (circa 576 pixel), centrata con i
+   margini automatici: sul telefono occupa tutto lo schermo, sul PC resta
+   una colonna leggibile in mezzo alla finestra.
+   rem è un'unità relativa alla dimensione del testo: se l'utente ingrandisce
+   il testo nel browser, tutta la pagina si ingrandisce in proporzione. */
+main {
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+/* Intestazione: titolo a sinistra, pulsante del tema a destra, centrati
+   in verticale sulla stessa riga. */
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+h1 {
+  font-size: 1.5rem;
+  margin: 0;
+}
+
+/* Pulsante del tema: piccolo e discreto, è un'impostazione.
+   border-radius molto grande = estremità arrotondate ("a pillola"). */
+.theme-button {
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.3rem 0.7rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.field-label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+/* ---------- Menu e pulsanti ----------
+   font: inherit fa usare a menu e pulsanti lo stesso carattere della
+   pagina: i browser, di serie, ne usano uno più piccolo. */
+select {
+  display: block;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  padding: 0.6rem 0.75rem;
+  margin-bottom: 1.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+
+/* Pulsante principale (classe "button"): largo come la colonna e alto
+   abbastanza da toccarlo comodamente con un dito. */
+.button {
+  display: block;
+  width: 100%;
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+  padding: 0.8rem 1rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: var(--accent);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+
+/* Pulsante secondario (per esempio "Scegli foto e video"): meno evidente. */
+.button-secondary {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+/* Elementi bloccati durante l'invio: sbiaditi.
+   L'etichetta "Scegli foto e video" non può essere disabilitata da sola:
+   si sbiadisce quando è disabilitato il selettore nascosto prima di lei. */
+.button:disabled,
+select:disabled,
+#file-input:disabled + label {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Bordo ben visibile sull'elemento attivo quando si usa la tastiera.
+   :focus-visible si attiva con la tastiera, non con il tocco o il mouse.
+   "#file-input:focus-visible + label" significa: l'etichetta subito dopo il
+   selettore dei file, quando il selettore (nascosto) è attivo con Tab. */
+select:focus-visible,
+.button:focus-visible,
+.theme-button:focus-visible,
+#file-input:focus-visible + label {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Nasconde un elemento alla vista, ma lo lascia usabile da tastiera e dai
+   lettori di schermo. display: none invece lo toglierebbe del tutto. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- File scelti ---------- */
+#file-summary {
+  color: var(--muted);
+  margin: 1rem 0 0.25rem;
+}
+
+#file-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+
+/* Ogni riga: nome a sinistra, dimensione a destra.
+   display: flex mette i due pezzi sulla stessa riga; justify-content:
+   space-between li spinge ai due lati. min-width: 0 permette al nome di
+   restringersi, così un nome lungo finisce con "…" invece di sbordare. */
+#file-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-size {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---------- Righe durante l'invio ----------
+   display: grid divide la riga in colonne: segno (larghezza fissa, così i
+   nomi restano allineati), nome (tutto lo spazio rimasto: 1fr) e stato
+   (largo quanto il suo testo: auto). La barra va a capo e occupa tutte le
+   colonne (grid-column: 1 / -1 = dalla prima linea all'ultima). */
+#file-list .upload-row {
+  display: grid;
+  grid-template-columns: 1.25rem 1fr auto;
+  align-items: center;
+  column-gap: 0.5rem;
+}
+
+.file-status {
+  color: var(--muted);
+  white-space: nowrap;
+  /* Cifre tutte della stessa larghezza: la percentuale non "balla". */
+  font-variant-numeric: tabular-nums;
+}
+
+/* Messaggio d'errore sotto il nome, a tutta larghezza, allineato al nome
+   (dalla seconda colonna in poi: 2 / -1). */
+.file-detail {
+  grid-column: 2 / -1;
+  font-size: 0.875rem;
+  color: var(--error);
+}
+
+#retry-button {
+  margin-bottom: 1rem;
+}
+
+/* La barra del browser, a tutta larghezza, con il colore di accento. */
+.upload-row progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 0.5rem;
+  margin-top: 0.25rem;
+  accent-color: var(--accent);
+}
+
+/* Colori secondo lo stato della riga (attributo data-state, vedi app.js). */
+.upload-row[data-state="uploading"] .file-status {
+  color: var(--text);
+}
+
+.upload-row[data-state="done"] .file-mark,
+.upload-row[data-state="done"] .file-status {
+  color: var(--success);
+}
+
+.upload-row[data-state="error"] .file-mark,
+.upload-row[data-state="error"] .file-status {
+  color: var(--error);
+}
+
+/* ---------- Messaggi ----------
+   min-height tiene lo spazio anche quando il messaggio è vuoto: così la
+   pagina non "salta" quando un messaggio compare o sparisce. */
+#message {
+  min-height: 1.5em;
+  margin: 0.5rem 0;
+  color: var(--error);
+}

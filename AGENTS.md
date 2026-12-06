@@ -52,7 +52,8 @@ Priorità, in ordine:
 - **Modulo Go**: nome `omv_photo`, versione di Go fissata in `go.mod` (attualmente `go 1.27.4`). Sul PC di sviluppo Go è installato da apt (Debian, 1.24) con `GOTOOLCHAIN=auto`: la versione indicata in `go.mod` viene scaricata e usata in automatico. Per cambiarla: `go get go@X.Y.Z`.
 - **Frontend**: HTML, CSS e JavaScript vanilla, senza framework, con `tus-js-client`.
 - **`tus-js-client`**: **copia locale** della versione **4.3.1** (ultima stabile, 16/01/2025) in `static/vendor/tus-4.3.1.min.js`, inclusa nel binario con il resto della pagina. È il file `dist/tus.min.js` del pacchetto npm ufficiale, con l'impronta `sha512` dell'archivio verificata rispetto a quella pubblicata da npm. Licenza MIT. Si aggiorna solo su decisione dell'utente, sostituendo il file e cambiando il nome con la nuova versione.
-- **Distribuzione**: container Docker sul NAS OMV.
+- **Distribuzione**: container Docker sul NAS OMV, gestito con il plugin **openmediavault-compose** (voce "Compose" dell'interfaccia web di OMV).
+- **CPU del NAS**: Intel Celeron N3050 (2 core, 1,6 GHz, a basso consumo). Architettura **`amd64`**, la stessa del PC di sviluppo: un programma compilato sul PC gira sul NAS. Il processore non ha le istruzioni AVX: si compila con il livello predefinito di Go (`GOAMD64=v1`), senza alzarlo.
 
 ### Struttura del progetto
 
@@ -67,14 +68,16 @@ omv_photo/
 ├── filename.go      ← pulizia dei nomi dei file ricevuti dal client
 ├── users.go         ← elenco e controllo degli utenti
 ├── cleanup.go       ← pulizia dei caricamenti abbandonati
+├── build.sh         ← compilazione per il NAS (risultato in dist/, esclusa da git)
 ├── static/          ← pagina web
 │   ├── index.html
 │   ├── app.js
+│   ├── theme.js     ← tema chiaro/scuro (caricato nel <head>, senza defer)
 │   ├── style.css
 │   └── vendor/      ← librerie di terzi (copie locali)
 │       └── tus-4.3.1.min.js
-├── Dockerfile
-└── docker-compose.yml
+├── Dockerfile          ← immagine: alpine:3 + il programma compilato
+└── docker-compose.yml  ← da incollare nel plugin compose di OMV
 ```
 
 - Il codice di terzi (librerie JavaScript copiate nel progetto) sta in `static/vendor/`, separato dal codice del progetto.
@@ -101,6 +104,7 @@ omv_photo/
 - **Se `os.Link` riesce ma `os.Remove` fallisce**: il file è già completo nella cartella finale, quindi il caricamento conta come **riuscito**. L'errore si scrive solo nel log; il nome rimasto nella cartella temporanea lo toglie la pulizia automatica. Restituire un errore sarebbe falso, e `tus-js-client`, riprovando, lo trasformerebbe comunque in "completato" (o, finiti i tentativi, lascerebbe l'utente con un errore e il rischio di ricaricare un doppione).
 - **Maiuscole e minuscole**: nel controllo dei nomi già esistenti `Foto.jpg` e `foto.jpg` sono **nomi diversi**, come su Linux.
 - **Avvio dell'invio**: con un pulsante **"Carica"**, dopo aver scelto i file. La scelta da sola non avvia nulla.
+- **Ricordo dei caricamenti nel browser**: `tus-js-client` salva in `localStorage` l'indirizzo di ogni caricamento, per riprenderlo dopo un'interruzione. Con **`removeFingerprintOnSuccess: true`** lo dimentica quando il file è caricato con successo (di serie lo terrebbe per sempre, riempiendo `localStorage` di dati inutili). I caricamenti interrotti o in errore restano riprendibili.
 - **Metadati tus** inviati con ogni caricamento: **`filename`** (nome originale del file) e **`filetype`** (tipo MIME). Servono al server per lo spostamento nella cartella finale.
 - **Fine del caricamento**: il server se ne accorge con **`PreFinishResponseCallback`** di tusd, chiamata **prima** di rispondere al browser. Così, se l'operazione finale (lo spostamento nella cartella finale) fallisce, il browser riceve un errore invece di un falso "completato".
 - **Solo immagini e video**: il selettore della pagina usa `accept="image/*,video/*"`. È solo un filtro del browser, non un controllo: il controllo lato server è un punto in sospeso.
@@ -143,15 +147,34 @@ Il nome ricevuto nel metadato `filename` non è fidato. Prima di usarlo su disco
 - **Come il browser comunica l'utente**: metadato tus **`user`**, accanto a `filename` e `filetype`.
 - **Controllo dell'utente**: alla **creazione** del caricamento con `PreUploadCreateCallback` di tusd (un utente non valido viene rifiutato prima che arrivi un solo byte, con **`403 Forbidden`** e codice `ERR_INVALID_USER`; è un `4xx`, quindi `tus-js-client` non riprova), e di nuovo **alla fine**, prima dello spostamento (rete di sicurezza se nel frattempo l'utente è stato tolto dall'elenco: risposta `422` del punto "Errore onesto", file lasciato nella cartella temporanea). Lo stesso controllo vale per il recupero all'avvio.
 - **Come la pagina ottiene l'elenco**: rotta **`GET /api/users`**, che risponde in JSON con i nomi nell'ordine della configurazione (per esempio `["luca","anna"]`). Il prefisso `/api/` separa le rotte "dati" dai file della pagina.
-- **Scelta nella pagina**: menu a tendina (`<select>`). All'apertura **nessun utente è scelto** ("— scegli —"), e "Carica" non parte finché non se ne sceglie uno, per non caricare per sbaglio nella cartella di un altro. L'aspetto definitivo si decide con il mockup.
+- **Scelta nella pagina**: menu a tendina (`<select>`). All'apertura **nessun utente è scelto** ("— scegli —"), e "Carica" non parte finché non se ne sceglie uno, per non caricare per sbaglio nella cartella di un altro. L'aspetto è quello del mockup (vedi [Interfaccia](#interfaccia)).
 - **Ultimo utente scelto**: il dispositivo lo ricorda in **`localStorage`** del browser. Se `localStorage` non è disponibile (per esempio in navigazione privata) si riparte da "— scegli —", senza errori.
 - **Cartella dei file di un utente**: `<cartella principale>/<utente>/media/`. Foto e video finiscono in `media/`, senza altre sottocartelle. Le cartelle `<utente>/` e `<utente>/media/` si creano all'avvio per ogni utente, e la prova dello spostamento all'avvio si fa verso `media/`. Durante lo sviluppo il percorso è `data/<utente>/media/`.
 
 ### Cartelle sul NAS
 
 - **Struttura**: una **cartella principale** (cartella condivisa OMV) che contiene una **sottocartella per ogni utente**, con lo stesso nome dell'utente. Dentro ciascuna, i file caricati vanno in `media/`.
+- **Cartella principale sul NAS**: `/srv/dev-disk-by-uuid-b878c17a-4619-42b9-b4b8-5c0bda215411/Dati/foto`, sottocartella dedicata della cartella condivisa OMV `Dati`. Tutto ciò che crea l'app sta lì, separato dal resto di `Dati`. Va creata a mano una volta (il programma non la crea, vedi [Caricamento](#caricamento)).
+- **Permessi** (scelta "regole di serie di OMV", senza gestire gruppi): `Dati` è `drwxrwsr-x root users`. Il bit setgid fa prendere a ogni file e cartella creati dentro il gruppo `users`, di cui fanno parte di serie tutti gli utenti OMV.
+  - Il container gira con l'utente OMV **`luca-second`** (uid **1003**) e il gruppo **`users`** (gid **100**): `user: "1003:100"` nel compose. **Non come root**, e con un utente che non è amministratore (non è nel gruppo `sudo`): un difetto del programma potrebbe fare al massimo ciò che può fare quell'utente (principio del minimo privilegio). Le foto risultano di `luca-second`, ma tutti gli utenti OMV possono gestirle tramite il gruppo `users`.
+  - Il programma imposta all'avvio la **umask `002`**: file `rw-rw-r--`, cartelle `rwxrwxr-x`. Così tutti gli utenti OMV possono rinominare, spostare e cancellare le foto dalle condivisioni.
 - **Un solo volume Docker**: nel `docker-compose.yml` si monta **solo la cartella principale**, con una sola riga `volumes:`, e la cartella dei caricamenti in corso sta **dentro** di essa. Motivo: `os.Link` non funziona tra punti di montaggio diversi, anche se stanno sullo stesso disco (`man 2 link`, errore `EXDEV`), e in Docker ogni riga `volumes:` è un punto di montaggio a sé. Quindi niente volume separato per la cartella temporanea, né un volume per utente. Se la configurazione è sbagliata, il controllo all'avvio ferma il programma prima che arrivi un solo file.
 - Possibile evoluzione, da decidere più avanti: leggere gli utenti da OMV, montando nel container in sola lettura `/etc/passwd` e `/etc/group` del NAS e tenendo i membri di un gruppo dedicato (per esempio `foto`). Da evitare l'API di OMV, che richiederebbe la password di amministratore nel container.
+
+### Container
+
+- **Costruzione dell'immagine** (metodo indicato dal wiki di OMV 8 e dal manutentore del plugin): il programma si **compila sul PC**; sul NAS un `Dockerfile` di poche righe (`FROM alpine`, `COPY`, `ENTRYPOINT`) lo **copia** in un'immagine nostra. Il NAS non compila nulla.
+  - Nel plugin, il compose sta nella sua cartella dentro la cartella condivisa del compose; nella stessa cartella vanno `Dockerfile` e il programma compilato.
+  - Nel compose: `image: omv_photo:latest`, `build: .` (costruisci da questa cartella) e `pull_policy: never` (non cercarla su Internet, è nostra).
+  - Procedimento: creare e salvare il compose nel plugin (Services → Compose → Files) senza avviarlo; copiare `Dockerfile` e programma nella sua cartella; **Build**; **Up**. Per aggiornare: sostituire il programma, **Build**, **Up**.
+- **Compilazione per il NAS**: con lo script **`./build.sh`**, che controlla `gofmt` e `go vet` e poi compila in **`dist/omv_photo`** (cartella esclusa da git) con `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 go build -trimpath -ldflags="-s -w"`. Il risultato è statico (gira su alpine), senza i percorsi del PC e più piccolo (circa 7,5 MB invece di 11). `dist/` contiene solo ciò che va copiato sul NAS.
+- **Rotazione dei log**: al massimo **3 file da 100 MB** (`max-size: "100m"`, `max-file: "3"`). Di serie Docker non pone limiti.
+- **Compose sul NAS** (`docker-compose.yml`): container `omv_photo`, porta **`8080:8080`**, utenti **`OMV_PHOTO_USERS=luca`** per la prima versione (gli altri si aggiungono cambiando la variabile e riavviando), `OMV_PHOTO_DATA_DIR=/data` con il volume della cartella principale del NAS montato su `/data`.
+- Il `Dockerfile` copia il programma con **`COPY --chmod=755`**: copiandolo sul NAS dalla condivisione di rete, il permesso di esecuzione potrebbe perdersi.
+- **Immagine di base**: **`alpine:3`** (l'ultima 3.x: aggiornamenti di sicurezza con "Pull and build", senza salti a una futura versione 4). Piccola (circa 8 MB) e con una shell: si può entrare nel container (`docker exec -it omv_photo sh`) e vedere le cartelle come le vede il programma. Il programma si compila **statico** (`CGO_ENABLED=0`), così non dipende da librerie del sistema e gira in qualunque immagine.
+- **Controllo di salute**: **nessuno**. Docker non riavvia un container "unhealthy", lo segnala soltanto; se il programma ha un errore grave si ferma da solo (`log.Fatal`) e lo fa ripartire la politica di riavvio.
+- **Riavvio**: **`restart: unless-stopped`**: riparte dopo un errore e dopo un riavvio del NAS, ma non se è stato fermato a mano.
+- **Fuso orario**: `TZ=Europe/Rome` nel compose, e le tabelle dei fusi orari incluse nel programma con `import _ "time/tzdata"` (circa 450 KB in più), perché `alpine` non le contiene. Riguarda solo gli orari scritti nei log.
 
 ### Convenzioni
 
@@ -160,6 +183,34 @@ Il nome ricevuto nel metadato `filename` non è fidato. Prima di usarlo su disco
 - **Interfaccia** (testi della pagina web) in italiano.
 - **Formattazione**: `gofmt`. **Controlli**: `go vet`. Il codice deve passare entrambi.
 - **Fine riga**: LF su tutti i sistemi, imposto da `.gitattributes` (`* text=auto eol=lf`). Serve perché Git per Windows, con `core.autocrlf=true`, convertirebbe i file in CRLF, e `gofmt` li segnalerebbe come non formattati.
+
+### Interfaccia
+
+Mockup approvato: una sola colonna, tre momenti.
+
+```
+1. Prima                     2. Durante                    3. Alla fine
+Carica foto e video          Carica foto e video           Carica foto e video
+Utente [ luca         ▾ ]    Utente  luca (bloccato)       Finito: 2 caricati, 1 errore
+[ Scegli foto e video ]      Caricamento: 2 di 3            ✓ IMG_0001.jpg  completato
+3 file · 48,2 MB              ✓ IMG_0001.jpg  completato    ✓ IMG_0002.jpg  completato
+ IMG_0001.jpg    3,1 MB         IMG_0002.jpg       62 %     ✗ VID_0003.mp4  errore
+ IMG_0002.jpg    2,9 MB         [██████████░░░░░░░]            Connessione persa. [Riprova]
+ VID_0003.mp4   42,2 MB         VID_0003.mp4  in attesa    [ Carica altri file ]
+[        Carica        ]
+```
+
+- **Avanzamento di ogni file**: barra e percentuale; stati "in attesa", percentuale, "completato", "errore".
+- **Contatore totale** durante il caricamento ("Caricamento: 2 di 3") e riepilogo alla fine ("Finito: 2 caricati, 1 errore").
+- **Errori in italiano semplice**, mai codici tecnici, scritti sotto il nome del file: `403` → utente non valido; `422` → ricevuto ma non salvato, avvisare chi gestisce il NAS; nessuna risposta → connessione persa; altro → errore del server. Il dettaglio tecnico va solo nella console.
+- **Un solo pulsante "Riprova i file non caricati (n)"** sotto l'elenco, visibile se ci sono errori riprovabili: rimanda in fila solo quei file, e tus riprende da dove si era fermato. **Non si riprovano `403` e `422`**: il `403` verrebbe rifiutato di nuovo; con il `422` il caricamento è già completo nella cartella temporanea, e tus, riprendendo, mostrerebbe "completato" per un file mai spostato.
+- **Durante il caricamento** menu dell'utente e scelta dei file sono **bloccati**.
+- **Uscita dalla pagina durante il caricamento**: il browser chiede conferma (evento `beforeunload`).
+- **Alla fine** la lista resta visibile; "Carica" sparisce (ripremerlo creerebbe doppioni) e al suo posto c'è **"Carica altri file"**, che ripulisce la pagina (elenco, riepilogo, selettore) tenendo l'utente scelto. Fino ad allora menu e selettore restano bloccati: l'invio è concluso, e "Riprova" lavora sempre sullo stesso utente e sugli stessi file.
+- **Messaggi generali** ("Scegli un utente", "Scegli almeno un file", "Elenco utenti non disponibile") in una riga visibile della pagina, non nella console.
+- **Aspetto**: semplice, adatto sia al **telefono** sia al **PC** (una colonna di larghezza massima, centrata, testo e pulsanti grandi abbastanza da toccare). Tutto in `static/style.css`, senza librerie.
+- **Modalità notte**: all'inizio **segue l'impostazione del sistema** (chiaro o scuro). Un **pulsante piccolo in alto a destra**, sulla riga del titolo, gira tra **tre stati**: "◐ Auto" → "☀ Chiaro" → "☾ Scuro" → "◐ Auto". La scelta si ricorda in `localStorage` ("Auto" non si salva). Il codice sta in `static/theme.js`, caricato nel `<head>` senza `defer` per applicare il tema prima del primo disegno (niente "lampo" del tema sbagliato).
+- Nessun avviso "tieni lo schermo acceso", per ora (vedi i punti in sospeso).
 
 ### Rete
 
@@ -192,26 +243,23 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 
 ### Configurazione e Docker
 
-- [ ] CPU del NAS e architetture per cui compilare l'immagine.
-- [ ] Immagine di base del container.
-- [ ] Utente, gruppo e permessi dei file creati, perché restino accessibili dalle condivisioni OMV.
 
 ### Caricamento
 
 - [ ] Dimensione dei pezzi, numero di file caricati in contemporanea, politica dei tentativi ripetuti.
 - [ ] Risposta finale persa: se la connessione cade proprio mentre arriva la risposta all'ultimo pezzo, il file è già spostato ma il browser non lo sa. Riprova con `HEAD`, riceve `404` (il caricamento non esiste più nella cartella temporanea), crea un caricamento nuovo e rimanda tutto il file, che diventa un doppione `nome (1).ext`. Nessuna perdita, ma uno spreco. Risolverlo richiederebbe che il server ricordi gli `id` già spostati per rispondere "completo" invece di `404`. Decidere se e come gestirlo.
+- [ ] "Completato" falso dopo un `422`: il caricamento resta completo nella cartella temporanea e `tus-js-client` ricorda il suo indirizzo (in `localStorage`). Se si sceglie di nuovo lo stesso file, tus riprende, il server risponde "tutto ricevuto" e la pagina mostra "completato" per un file non ancora spostato. Nessuna perdita (lo sposta il recupero all'avvio, una volta sistemata la causa), ma la pagina mente. Caso raro (permessi rotti sul NAS, utente tolto dall'elenco). Decidere se e come gestirlo (per esempio dimenticare l'indirizzo nel browser dopo un `422`, oppure far rispondere il server in modo diverso per i caricamenti completi ma non spostati).
 - [ ] Scrittura sicura in caso di blackout: oggi i dati non vengono forzati sul disco (`fsync`) prima dello spostamento. Se il NAS si spegne di colpo subito dopo un caricamento, il file nella cartella finale potrebbe risultare incompleto o pieno di zeri. Decidere se fare `fsync` del file (ed eventualmente della cartella finale) prima di considerarlo completato, tenendo conto che rallenta un po'.
 - [ ] Comportamento su iOS: verificare se il selettore dei file, con `accept="image/*,video/*"`, converte HEIC/HEVC in JPEG/H.264 e decidere se conservare gli originali.
 - [ ] Controllo lato server del tipo di file (rifiutare ciò che non è immagine o video): se farlo e come (tipo dichiarato dal client, estensione, primi byte del file).
 
 ### Interfaccia
 
-- [ ] Mockup della pagina. La visualizzazione dell'avanzamento per file (percentuale, barra, stato finale) si progetta **dopo il mockup**.
+- [ ] Avviso "tieni lo schermo acceso" durante il caricamento: per ora no. Da riconsiderare se, usando l'app, il blocco dello schermo si rivela un problema.
 
 ### Struttura e funzionamento del server
 
 - [ ] Rotte HTTP oltre a quelle del protocollo tus e a `GET /api/users` (già decisa).
-- [ ] Controllo di salute del container (dipende dall'immagine di base, passo 10).
 
 ### Convenzioni e test
 

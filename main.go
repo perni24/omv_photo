@@ -10,6 +10,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
+
+	// Import "vuoto" (con _ davanti): non si usa nessun nome del pacchetto,
+	// serve solo il suo effetto. time/tzdata include nel programma le tabelle
+	// dei fusi orari (circa 450 KB), che l'immagine alpine non contiene.
+	// Così, con TZ=Europe/Rome nel compose, gli orari dei log sono quelli
+	// italiani, ora legale compresa.
+	_ "time/tzdata"
 )
 
 // addr è l'indirizzo su cui il server ascolta.
@@ -39,6 +47,15 @@ const uploadsDirName = ".uploads"
 var staticFiles embed.FS
 
 func main() {
+	// La umask è una "maschera" che il sistema applica a ogni file o
+	// cartella creati dal programma: toglie i permessi indicati. 0o002
+	// toglie solo la scrittura a "tutti gli altri". Così i file di tusd
+	// (0o664) restano rw-rw-r-- e le nostre cartelle (0o775) rwxrwxr-x:
+	// il gruppo "users" di OMV può scrivere. Senza, la umask predefinita
+	// del container (di solito 0o022) toglierebbe la scrittura al gruppo.
+	// Deve stare all'inizio, prima di creare qualsiasi file.
+	syscall.Umask(0o002)
+
 	// I file inclusi hanno percorsi come "static/index.html".
 	// fs.Sub crea una vista che parte dentro static/, così la pagina
 	// è raggiungibile come "/index.html" e non "/static/index.html".
