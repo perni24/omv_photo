@@ -66,6 +66,7 @@ omv_photo/
 ├── upload.go        ← logica dei caricamenti
 ├── filename.go      ← pulizia dei nomi dei file ricevuti dal client
 ├── users.go         ← elenco e controllo degli utenti
+├── cleanup.go       ← pulizia dei caricamenti abbandonati
 ├── static/          ← pagina web
 │   ├── index.html
 │   ├── app.js
@@ -85,9 +86,11 @@ omv_photo/
 - Rotte tus: **`/files/`** (accettata anche `/files` senza barra finale).
 - Archiviazione con `filestore` di tusd; lucchetti con **`memorylocker`** (l'app è un solo processo).
 - **Concatenazione disattivata** (caricamenti parziali da riunire) con l'opzione `DisableConcatenation: true` di tusd, che rifiuta con un errore ogni richiesta con `Upload-Concat`. Non basta togliere il concater dal composer: in quel caso tusd ignora l'intestazione e tratta ogni pezzo come un file intero. Motivi: per riunire i pezzi il NAS ricopia tutti i dati (doppia scrittura e doppio spazio), e ogni pezzo completato farebbe scattare la callback di fine caricamento come un file intero. Il guadagno di velocità su LAN e Tailscale è piccolo.
-- Dimensione massima di un file: **nessun limite per ora**. Il valore definitivo si decide insieme agli altri parametri configurabili.
-- Caricamenti in corso, **durante lo sviluppo**: cartella `data/` nel progetto, esclusa da git. La posizione sul NAS è ancora in sospeso.
-- Cartella finale, **durante lo sviluppo** (finché non ci sono gli utenti): `data/final/`, sullo stesso disco di `data/` perché lo spostamento sia atomico.
+- Dimensione massima di un file: **nessun limite**, non configurabile. I video del telefono possono superare parecchi GB; se il disco si riempie, il caricamento fallisce senza mai finire incompleto nella cartella finale.
+- **Cartella principale**: il percorso si legge dalla **variabile d'ambiente `OMV_PHOTO_DATA_DIR`**; se manca vale **`data`** (la cartella `data/` nel progetto, esclusa da git, per lo sviluppo). Contiene una sottocartella per utente (vedi [Utenti](#utenti)) e la cartella dei caricamenti in corso.
+- La cartella principale **deve già esistere**: se manca, il programma **non parte**, con un messaggio chiaro. Non la crea mai da solo. Motivo: se nel `docker-compose.yml` il percorso della variabile non coincidesse con quello del volume (per esempio un errore di battitura), il programma creerebbe la cartella dentro il container, e le foto si perderebbero alla sua ricreazione senza nessun avviso (il controllo degli hard link non se ne accorge, perché è lo stesso file system). Sul NAS la cartella esiste perché è il volume montato; in sviluppo si crea una volta con `mkdir data`. Le sottocartelle (`.uploads/`, utenti, `media/`) invece si creano da sole all'avvio.
+- **Caricamenti in corso**: cartella **`.uploads/`** dentro la cartella principale. Col punto davanti è nascosta (su Linux e nelle condivisioni Samba di OMV) e non può coincidere con un nome utente, che non ammette il punto. Sta sullo stesso disco e nello stesso volume Docker delle cartelle degli utenti, quindi lo spostamento è atomico.
+- La struttura è la stessa in sviluppo e sul NAS: in sviluppo `data/.uploads/` e `data/<utente>/media/`.
 - **Spostamento nella cartella finale senza sovrascrivere**: con `os.Link` (crea il nome finale; fallisce se il nome esiste già, in modo atomico) e poi `os.Remove` (toglie il nome temporaneo). Se il nome è occupato si prova `nome (1).ext`, `nome (2).ext`, ... Funziona anche con più caricamenti che finiscono insieme e con file aggiunti da fuori. Non si usa `os.Rename`, che sovrascrive. Richiede che cartella temporanea e cartella finale stiano sullo stesso file system e che questo supporti gli hard link (ext4, btrfs, xfs: sì).
 - **Dopo lo spostamento riuscito** si tolgono dalla cartella temporanea sia il nome temporaneo del file sia il suo `<id>.info`: non servono più (dopo lo spostamento tusd risponde comunque `404`), e così nella cartella temporanea restano solo i caricamenti non ancora spostati.
 - **Errori di spostamento**: tre difese, ognuna un passo a sé.
@@ -101,6 +104,24 @@ omv_photo/
 - **Metadati tus** inviati con ogni caricamento: **`filename`** (nome originale del file) e **`filetype`** (tipo MIME). Servono al server per lo spostamento nella cartella finale.
 - **Fine del caricamento**: il server se ne accorge con **`PreFinishResponseCallback`** di tusd, chiamata **prima** di rispondere al browser. Così, se l'operazione finale (lo spostamento nella cartella finale) fallisce, il browser riceve un errore invece di un falso "completato".
 - **Solo immagini e video**: il selettore della pagina usa `accept="image/*,video/*"`. È solo un filtro del browser, non un controllo: il controllo lato server è un punto in sospeso.
+
+### Pulizia dei caricamenti abbandonati
+
+tusd non ha una pulizia automatica per il `filestore`: la fa il programma.
+
+- **Abbandonato** = nessun byte ricevuto da **7 giorni**. L'età si misura dalla data di modifica del file dei dati (ultimo byte arrivato), non dalla creazione: un caricamento lento che va avanti non è mai toccato. Lo stesso limite vale per gli avanzi, così la pulizia non interferisce con un caricamento appena creato o appena spostato.
+- **Quando**: all'**avvio** e poi **ogni ora**. Il container sul NAS può restare acceso per mesi senza riavvii.
+- I 7 giorni e l'ora sono **costanti nel codice** (`abandonAfter`, `cleanupInterval` in `cleanup.go`), non parametri configurabili.
+- **Cosa si cancella** (dopo 7 giorni):
+  - caricamento **incompleto** (`.info` + dati): entrambi i file;
+  - file dei **dati senza `.info`** (crash durante la creazione, oppure `os.Remove` fallito dopo lo spostamento: la foto è già nella cartella finale tramite l'altro nome, e cancellare il nome temporaneo non la tocca);
+  - **`.info` senza dati** (spostamento riuscito ma `.info` non tolto);
+  - file di prova **`.prova-link-*`** rimasti da un crash.
+- **Cosa non si cancella mai**: un caricamento **completo** (lo sposta il recupero all'avvio).
+- **Regola di sicurezza**: la pulizia guarda solo i file **direttamente** nella cartella temporanea, senza entrare nelle sottocartelle, e solo quelli con i nomi creati dal programma: `<id>` (32 caratteri esadecimali), `<id>.info`, `.prova-link-*`. Ogni altro file si ignora. Protegge da un errore di configurazione che facesse puntare la cartella temporanea a una cartella di foto.
+- **Concorrenza**: la pulizia periodica, prima di cancellare un caricamento, prende il suo **lucchetto** (lo stesso `memorylocker` di tusd) e ricontrolla, così non cancella un caricamento che il telefono sta riprendendo proprio in quel momento. Doppio controllo: prima senza lucchetto (quasi sempre basta per escludere il caricamento), poi con il lucchetto, che si aspetta al massimo 5 secondi; se non arriva, il caricamento si salta fino al giro successivo.
+- **Limite noto, accettato**: con `memorylocker` chi chiede un lucchetto occupato fa interrompere chi lo tiene (tusd risponde `400 ERR_UPLOAD_INTERRUPTED`, che `tus-js-client` non riprova). Se un caricamento fermo da 7 giorni viene ripreso proprio durante il giro di pulizia, nei millisecondi prima che arrivi il primo byte, la richiesta viene interrotta e il caricamento cancellato: l'utente vede un errore su quel file e, premendo di nuovo "Carica", lo rimanda da capo. Nessun file perso o rovinato. Si è scelto di non scrivere un involucro del locker per saltare i caricamenti occupati: il caso è quasi impossibile.
+- **Passi**: 8a pulizia all'avvio (senza lucchetti, le richieste non sono ancora attive); 8b ripetizione ogni ora con il lucchetto.
 
 ### Pulizia dei nomi dei file
 
@@ -124,7 +145,12 @@ Il nome ricevuto nel metadato `filename` non è fidato. Prima di usarlo su disco
 - **Come la pagina ottiene l'elenco**: rotta **`GET /api/users`**, che risponde in JSON con i nomi nell'ordine della configurazione (per esempio `["luca","anna"]`). Il prefisso `/api/` separa le rotte "dati" dai file della pagina.
 - **Scelta nella pagina**: menu a tendina (`<select>`). All'apertura **nessun utente è scelto** ("— scegli —"), e "Carica" non parte finché non se ne sceglie uno, per non caricare per sbaglio nella cartella di un altro. L'aspetto definitivo si decide con il mockup.
 - **Ultimo utente scelto**: il dispositivo lo ricorda in **`localStorage`** del browser. Se `localStorage` non è disponibile (per esempio in navigazione privata) si riparte da "— scegli —", senza errori.
-- **Cartella dell'utente, durante lo sviluppo**: `data/final/<utente>/`, creata all'avvio per ogni utente, senza sottocartelle. Il collegamento definitivo sul NAS resta in sospeso.
+- **Cartella dei file di un utente**: `<cartella principale>/<utente>/media/`. Foto e video finiscono in `media/`, senza altre sottocartelle. Le cartelle `<utente>/` e `<utente>/media/` si creano all'avvio per ogni utente, e la prova dello spostamento all'avvio si fa verso `media/`. Durante lo sviluppo il percorso è `data/<utente>/media/`.
+
+### Cartelle sul NAS
+
+- **Struttura**: una **cartella principale** (cartella condivisa OMV) che contiene una **sottocartella per ogni utente**, con lo stesso nome dell'utente. Dentro ciascuna, i file caricati vanno in `media/`.
+- **Un solo volume Docker**: nel `docker-compose.yml` si monta **solo la cartella principale**, con una sola riga `volumes:`, e la cartella dei caricamenti in corso sta **dentro** di essa. Motivo: `os.Link` non funziona tra punti di montaggio diversi, anche se stanno sullo stesso disco (`man 2 link`, errore `EXDEV`), e in Docker ogni riga `volumes:` è un punto di montaggio a sé. Quindi niente volume separato per la cartella temporanea, né un volume per utente. Se la configurazione è sbagliata, il controllo all'avvio ferma il programma prima che arrivi un solo file.
 - Possibile evoluzione, da decidere più avanti: leggere gli utenti da OMV, montando nel container in sola lettura `/etc/passwd` e `/etc/group` del NAS e tenendo i membri di un gruppo dedicato (per esempio `foto`). Da evitare l'API di OMV, che richiederebbe la password di amministratore nel container.
 
 ### Convenzioni
@@ -138,7 +164,7 @@ Il nome ricevuto nel metadato `filename` non è fidato. Prima di usarlo su disco
 ### Rete
 
 - L'app funziona in **HTTP**, raggiungibile dalla LAN e da Tailscale (già installato sul NAS).
-- Il server ascolta sulla porta **8080** (dentro il container). Se renderla configurabile resta da decidere con gli altri parametri.
+- Il server ascolta sulla porta **8080** (dentro il container), **fissa**. Per usare un'altra porta del NAS basta pubblicarla diversamente nel `docker-compose.yml` (per esempio `"8081:8080"`), senza toccare il programma.
 - HTTPS non serve ora. In futuro si può aggiungere con `tailscale serve`.
 - **Conseguenza**: in HTTP il browser non concede il Wake Lock. Se lo schermo si blocca durante un caricamento, il caricamento si ferma e riparte quando la pagina torna in primo piano.
 - **Conseguenza**: l'app non ha login, quindi la sua porta **non deve mai essere raggiungibile da Internet** (niente inoltro di porte sul router).
@@ -148,6 +174,9 @@ Il nome ricevuto nel metadato `filename` non è fidato. Prima di usarlo su disco
 - I dati inviati dal client (nomi dei file, utente scelto) **non sono fidati**: nessun file può finire fuori dalla cartella prevista per l'utente, qualunque cosa invii il client.
 - Un utente non presente tra quelli configurati non può caricare.
 - Un caricamento interrotto deve poter riprendere anche dopo un riavvio del container.
+- **Log**: tutte le righe del programma (`log.Printf`: completato, recuperato, pulizia, rifiutato, errori di spostamento), e di tusd **solo `WARN` ed `ERROR`** (per esempio `BodyReadError` quando una connessione cade a metà). Le righe `INFO` di tusd (circa 8 per file: `RequestIncoming`, `ChunkWriteStart`, ...) non si scrivono. Livello fisso, non configurabile.
+- **Rotte di tusd non usate, disattivate**: download di un caricamento in corso (`GET /files/<id>`, `DisableDownload: true`) e annullamento (`DELETE /files/<id>`, `DisableTermination: true`). Il `DELETE` cancellerebbe anche un caricamento completo non ancora spostato, contro la regola che i completi non si cancellano mai. Se un giorno servirà un pulsante "Annulla", lo si riattiva con un controllo che rifiuti i caricamenti completi.
+- **Nessuna chiusura ordinata**: il programma deve sopportare di essere fermato di colpo in qualsiasi momento (stop o aggiornamento del container, blackout). Lo permettono il progetto stesso: i byte ricevuti sono già su disco e tus riprende dalla dimensione del file; uno spostamento interrotto lo sistemano recupero e pulizia all'avvio. Una chiusura con `http.Server.Shutdown` aggiungerebbe codice senza salvare i caricamenti lunghi, che durano più dei 10 secondi concessi da Docker.
 
 ## Punti in sospeso
 
@@ -160,14 +189,9 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 
 ### Organizzazione dei file
 
-- [ ] Struttura dentro la cartella dell'utente: cartella unica, sottocartelle per giorno di caricamento, altro.
-- [ ] Come si collega un utente alla sua cartella: sottocartelle di un'unica cartella condivisa OMV oppure una cartella condivisa separata per utente.
-- [ ] Dove stanno i caricamenti in corso sul NAS (la posizione deve permettere uno spostamento finale sicuro).
 
 ### Configurazione e Docker
 
-- [ ] Parametri configurabili, con nomi e valori predefiniti (porta, dimensione massima dei file, ...).
-- [ ] Dopo quanto tempo un caricamento incompleto è considerato abbandonato, e ogni quanto si fa la pulizia.
 - [ ] CPU del NAS e architetture per cui compilare l'immagine.
 - [ ] Immagine di base del container.
 - [ ] Utente, gruppo e permessi dei file creati, perché restino accessibili dalle condivisioni OMV.
@@ -187,7 +211,7 @@ Non vanno trattati come regole né risolti con valori scelti da soli, nemmeno se
 ### Struttura e funzionamento del server
 
 - [ ] Rotte HTTP oltre a quelle del protocollo tus e a `GET /api/users` (già decisa).
-- [ ] Chiusura ordinata, controllo di salute del container, log.
+- [ ] Controllo di salute del container (dipende dall'immagine di base, passo 10).
 
 ### Convenzioni e test
 

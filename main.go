@@ -3,9 +3,12 @@ package main
 
 import (
 	"embed"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -13,15 +16,21 @@ import (
 // ":8080" significa: porta 8080, su tutte le interfacce di rete.
 const addr = ":8080"
 
-// uploadDir è la cartella dei caricamenti in corso.
-// "data" (dentro il progetto) vale per lo sviluppo:
-// la posizione sul NAS è ancora da decidere.
-const uploadDir = "data"
+// dataDirEnvVar è il nome della variabile d'ambiente con il percorso della
+// cartella principale, che contiene la cartella di ogni utente e quella dei
+// caricamenti in corso. Sul NAS è il volume montato da Docker.
+const dataDirEnvVar = "OMV_PHOTO_DATA_DIR"
 
-// finalDir è la cartella in cui finiscono i file completati.
-// "data/final" vale per lo sviluppo, finché non ci sono gli utenti.
-// Deve stare sullo stesso disco di uploadDir (vedi moveNoOverwrite).
-const finalDir = "data/final"
+// defaultDataDir è la cartella principale usata se la variabile non è
+// impostata: "data" dentro il progetto, per lo sviluppo.
+const defaultDataDir = "data"
+
+// uploadsDirName è il nome della cartella dei caricamenti in corso, dentro
+// la cartella principale. Il punto davanti la rende nascosta, e nessun
+// utente può chiamarsi così (i nomi utente non ammettono il punto).
+// Stare dentro la cartella principale la tiene sullo stesso disco e nello
+// stesso volume Docker delle cartelle degli utenti (vedi moveNoOverwrite).
+const uploadsDirName = ".uploads"
 
 // staticFiles contiene la cartella static/, inclusa nel binario
 // al momento della compilazione grazie alla direttiva go:embed.
@@ -46,7 +55,19 @@ func main() {
 	}
 	log.Printf("utenti configurati: %s", strings.Join(users, ", "))
 
-	uploads, err := newUploadHandler(uploadDir, finalDir, users, "/files/")
+	// Cartella principale dalla variabile d'ambiente (vedi loadDataDir).
+	// Se non esiste, il programma si ferma qui.
+	dataDir, err := loadDataDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("cartella principale: %s", dataDir)
+
+	// filepath.Join unisce i pezzi di un percorso con il separatore giusto:
+	// "data" e ".uploads" diventano "data/.uploads".
+	uploadDir := filepath.Join(dataDir, uploadsDirName)
+
+	uploads, err := newUploadHandler(uploadDir, dataDir, users, "/files/")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -79,4 +100,31 @@ func main() {
 	// Ritorna solo in caso di errore (per esempio, porta già occupata):
 	// log.Fatal stampa l'errore e chiude il programma.
 	log.Fatal(http.ListenAndServe(addr, mux))
+}
+
+// loadDataDir legge il percorso della cartella principale dalla variabile
+// d'ambiente (o usa defaultDataDir) e controlla che esista già.
+//
+// Non la crea mai: se sul NAS il percorso fosse sbagliato (diverso da quello
+// del volume Docker), crearla vorrebbe dire salvare le foto dentro il
+// container, che le perderebbe quando viene ricreato. Meglio non partire.
+func loadDataDir() (string, error) {
+	dir := os.Getenv(dataDirEnvVar)
+	if dir == "" {
+		dir = defaultDataDir
+	}
+
+	// Stat dà le informazioni sul percorso; un errore vuol dire, di solito,
+	// che non esiste.
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", fmt.Errorf("cartella principale %q non disponibile: %w "+
+			"(deve esistere già: sul NAS è il volume montato da Docker, "+
+			"in sviluppo si crea con \"mkdir %s\"; il percorso si cambia con %s)",
+			dir, err, dir, dataDirEnvVar)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s: %q non è una cartella", dataDirEnvVar, dir)
+	}
+	return dir, nil
 }
