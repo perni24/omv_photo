@@ -1,0 +1,62 @@
+# Rilascio di omv_photo: costruisce l'immagine Docker e la pubblica su
+# ghcr.io (il registro di immagini di GitHub), da dove il NAS la scarica.
+#
+# GitHub esegue da solo i file che trova in .github/workflows/.
+# Questo parte quando si pubblica un tag di versione:
+#   git tag v0.1.0
+#   git push origin v0.1.0
+# e produce l'immagine ghcr.io/perni24/omv_photo:v0.1.0.
+# L'esecuzione si segue nella scheda "Actions" del repository.
+
+name: Rilascio
+
+# Quando parte: solo all'arrivo di un tag che inizia con "v".
+# I normali commit e push non avviano nulla.
+on:
+  push:
+    tags: ["v*"]
+
+# Permessi della chiave temporanea (GITHUB_TOKEN) che GitHub crea per ogni
+# esecuzione: solo quelli elencati, tutto il resto è negato.
+permissions:
+  contents: read # leggere il codice del repository
+  packages: write # pubblicare l'immagine su ghcr.io
+
+jobs:
+  release:
+    # Una macchina Linux temporanea di GitHub, cancellata alla fine.
+    # È amd64, come il NAS.
+    runs-on: ubuntu-latest
+
+    # I passi, eseguiti in ordine: se uno fallisce, i successivi non partono
+    # e nessuna immagine viene pubblicata.
+    steps:
+      # Scarica il codice del commit a cui punta il tag.
+      - uses: actions/checkout@v7
+
+      # Installa Go nella versione scritta in go.mod (la stessa del PC).
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # Gli stessi controlli (gofmt, go vet) e la stessa compilazione del PC.
+      # Il risultato è in dist/: il programma e il Dockerfile.
+      - run: ./build.sh
+
+      # Costruisce l'immagine con il Dockerfile e la pubblica.
+      # I valori di GitHub passano allo script come variabili d'ambiente
+      # (env) invece di essere scritti dentro i comandi: è la pratica
+      # consigliata, così un valore non può mai diventare un comando.
+      #   TOKEN: la chiave temporanea, che scade alla fine dell'esecuzione;
+      #   ACTOR: il nome dell'account GitHub che ha avviato l'esecuzione;
+      #   IMAGE: nome completo dell'immagine; github.ref_name è il nome del
+      #          tag (per esempio v0.1.0) e diventa la versione dell'immagine.
+      - name: Costruisce e pubblica l'immagine
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          IMAGE: ghcr.io/perni24/omv_photo:${{ github.ref_name }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker build -t "$IMAGE" dist/
+          docker push "$IMAGE"

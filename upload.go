@@ -144,6 +144,15 @@ func newUploadHandler(dir, dataDir string, users []string, basePath string) (*tu
 		// per unirli il NAS ricopierebbe tutti i dati, e ogni pezzo completato
 		// farebbe scattare onUploadFinished come se fosse un file intero.
 		DisableConcatenation: true,
+		// CORS (Cross-Origin Resource Sharing) è il meccanismo con cui un
+		// server permette a pagine di ALTRI siti di mandargli richieste.
+		// tusd di serie lo permette a qualunque sito: una pagina estranea,
+		// aperta da un telefono della rete di casa, potrebbe caricare file
+		// sul NAS. La nostra pagina sta allo stesso indirizzo delle rotte tus
+		// (stessa "origine"), quindi CORS non le serve: si spegne.
+		// tusd non manda più le intestazioni CORS, e senza di esse il browser
+		// blocca le richieste tus partite da altri siti.
+		Cors: &tusd.CorsConfig{Disable: true},
 		// tusd chiama questa funzione alla creazione di ogni caricamento
 		// (richiesta POST), prima di creare qualsiasi file.
 		// Come per la callback sotto, una closure le passa anche users.
@@ -361,9 +370,20 @@ func moveNoOverwrite(src, dir, name string) (string, error) {
 		// prendere lo stesso nome.
 		err := os.Link(src, dst)
 		if errors.Is(err, fs.ErrExist) {
-			continue // nome occupato: si prova il successivo
-		}
-		if err != nil {
+			// Nome occupato. Di solito da un altro file, ma può essere
+			// occupato da src stesso: succede se il programma si è fermato
+			// dopo os.Link e prima di os.Remove, in un giro precedente
+			// (vedi recoverUploads). In quel caso il file è già spostato:
+			// creare "nome (1).ext" darebbe un doppione.
+			same, sameErr := sameFile(src, dst)
+			if sameErr != nil {
+				return "", sameErr
+			}
+			if !same {
+				continue // occupato da un altro file: si prova il successivo
+			}
+			// Già spostato: si prosegue togliendo il nome temporaneo.
+		} else if err != nil {
 			return "", err
 		}
 
@@ -376,4 +396,23 @@ func moveNoOverwrite(src, dir, name string) (string, error) {
 		}
 		return dst, nil
 	}
+}
+
+// sameFile dice se a e b sono due nomi dello stesso file su disco
+// (due hard link), cioè se puntano agli stessi dati.
+//
+// os.Lstat legge le informazioni del nome senza seguire i collegamenti
+// simbolici: un collegamento simbolico verso src, creato da fuori, non
+// conta come "stesso file". os.SameFile confronta disco e numero del file
+// (inode): due nomi con lo stesso inode sono lo stesso file.
+func sameFile(a, b string) (bool, error) {
+	infoA, err := os.Lstat(a)
+	if err != nil {
+		return false, err
+	}
+	infoB, err := os.Lstat(b)
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(infoA, infoB), nil
 }

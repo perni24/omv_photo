@@ -1,6 +1,8 @@
 #!/bin/sh
 # Compila omv_photo per il NAS e mette il risultato in dist/.
 # Uso, dalla cartella del progetto: ./build.sh
+# Lo usa anche GitHub Actions per i rilasci (.github/workflows/release.yml):
+# sul PC serve a controllare che tutto compili prima di pubblicare un tag.
 
 # -e: se un comando fallisce, lo script si ferma subito (niente programma
 #     compilato a metà o con controlli non passati).
@@ -38,9 +40,9 @@ mkdir -p dist
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 \
 	go build -trimpath -ldflags="-s -w" -o dist/omv_photo .
 
-# Il Dockerfile va sul NAS insieme al programma: così dist/ contiene
-# esattamente ciò che va copiato nella cartella del compose.
+# Il Dockerfile va accanto al programma: così dist/ contiene esattamente
+# ciò che serve per costruire l'immagine (docker build dist/).
 cp Dockerfile dist/
 
 echo "Pronto in dist/: omv_photo e Dockerfile."
-echo "Copiali nella cartella del compose sul NAS, poi Build e Up nel plugin."
+echo "Per pubblicare una versione: git tag vX.Y.Z e git push origin vX.Y.Z"
